@@ -117,6 +117,10 @@ func (w *WorkerService) loadMailbox(ctx context.Context, e *models.AddWorkerEmai
 	if previous == mail {
 		return
 	}
+	if e.Composio != nil {
+		log.Info().Str("email_id", e.ID.String()).Str("email", e.Email).Msg("Composio warmup account added (targeted sync only)")
+		return
+	}
 
 	// Gmail (history) and Outlook/Graph (delta) always sync. Only generic
 	// SMTP/IMAP mailboxes are opt-in via ImapSync. The sync worker runs on the

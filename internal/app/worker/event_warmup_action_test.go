@@ -2,16 +2,46 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/warmbly/warmbly/internal/app/worker/wmail"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/repository"
 )
+
+type composioWorkerCall struct {
+	operation models.ComposioMailOperation
+	arguments map[string]any
+}
+
+type composioWorkerClientStub struct {
+	calls   []composioWorkerCall
+	removed bool
+	err     error
+}
+
+func (c *composioWorkerClientStub) Send(context.Context, uuid.UUID, bool, map[string]any) (*models.ComposioMailResponse, error) {
+	return &models.ComposioMailResponse{Data: json.RawMessage(`{}`)}, c.err
+}
+
+func (c *composioWorkerClientStub) SearchWarmup(context.Context, uuid.UUID, map[string]any) (*models.ComposioMailResponse, error) {
+	return nil, errors.New("unexpected search")
+}
+
+func (c *composioWorkerClientStub) Act(_ context.Context, _ uuid.UUID, operation models.ComposioMailOperation, arguments map[string]any) (*models.ComposioMailResponse, error) {
+	c.calls = append(c.calls, composioWorkerCall{operation: operation, arguments: arguments})
+	return &models.ComposioMailResponse{Data: json.RawMessage(`{}`)}, c.err
+}
+
+func (c *composioWorkerClientStub) VerifyRemoval(context.Context, uuid.UUID, map[string]any) (bool, error) {
+	return c.removed, c.err
+}
 
 type warmupActionAuthorityStub struct {
 	repository.SyncContextRepository
@@ -116,6 +146,53 @@ func TestWarmupActionAuthorityFailureMustRetry(t *testing.T) {
 	err := w.HandleWarmupAction(t.Context(), models.WarmupEmailAction{EmailID: uuid.New(), Actions: []string{models.WarmupActionDelete}})
 	if !errors.Is(err, failure) {
 		t.Fatalf("authority failure must remain retryable: %v", err)
+	}
+}
+
+func TestComposioWarmupActionsUseOnlyTheMailBroker(t *testing.T) {
+	account := uuid.New()
+	client := &composioWorkerClientStub{}
+	mail := &wmail.WMail{ID: account, EmailType: models.InboxProviderGoogle,
+		ComposioData: &wmail.ComposioData{Client: client}}
+	w := newLoadingWorker(&capturedEvents{})
+	w.mailManager.Emails[account] = mail
+
+	action := models.WarmupEmailAction{
+		EmailID: account, GmailID: "provider-1", RFCMessageID: "<warmup@example.test>",
+		Placement: models.WarmupPlacementFolder, TargetFolder: "Warmbly",
+		Actions: []string{models.WarmupActionMarkRead, models.WarmupActionStar, models.WarmupActionMarkImportant,
+			models.WarmupActionRescueFromSpam, models.WarmupActionFile, models.WarmupActionDelete},
+	}
+	if err := w.HandleWarmupAction(t.Context(), action); err != nil {
+		t.Fatal(err)
+	}
+	want := []models.ComposioMailOperation{models.ComposioMailMarkRead, models.ComposioMailStar, models.ComposioMailImportant,
+		models.ComposioMailRescue, models.ComposioMailRescue, models.ComposioMailDelete}
+	if len(client.calls) != len(want) {
+		t.Fatalf("calls = %+v", client.calls)
+	}
+	for i, operation := range want {
+		if client.calls[i].operation != operation || client.calls[i].arguments["message_id"] != "provider-1" {
+			t.Fatalf("call %d = %+v, want %s", i, client.calls[i], operation)
+		}
+	}
+	labels, _ := client.calls[4].arguments["remove_label_ids"].([]string)
+	if len(labels) != 1 || labels[0] != "INBOX" {
+		t.Fatalf("filing args = %+v", client.calls[4].arguments)
+	}
+}
+
+func TestComposioVerifyRemovalPublishesOutcome(t *testing.T) {
+	account := uuid.New()
+	client := &composioWorkerClientStub{removed: true}
+	w, bus := filingWorker(account, &filingIMAP{})
+	w.mailManager.Emails[account] = &wmail.WMail{ID: account, ComposioData: &wmail.ComposioData{Client: client}}
+	action := models.WarmupEmailAction{EmailID: account, UserID: uuid.New(), RFCMessageID: "<gone@example.test>", Actions: []string{models.WarmupActionVerifyRemoval}}
+	if err := w.HandleWarmupAction(t.Context(), action); err != nil {
+		t.Fatal(err)
+	}
+	if len(bus.events) != 1 || bus.events[0].Type != models.JobEventTypeWarmupRemovalChecked {
+		t.Fatalf("events = %+v", bus.events)
 	}
 }
 

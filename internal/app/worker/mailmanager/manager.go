@@ -27,10 +27,15 @@ type MailManager struct {
 	oauthInbox                *config.Oauth2Inbox
 	// tokenBroker serves mailboxes whose credential Warmbly Cloud holds; nil disables them.
 	tokenBroker repository.BrokeredTokenClient
+	// composioMail runs the narrow warmup-only transport through the control plane.
+	composioMail repository.ComposioMailClient
 }
 
 // WireTokenBroker enables cloud-managed mailboxes.
 func (m *MailManager) WireTokenBroker(b repository.BrokeredTokenClient) { m.tokenBroker = b }
+
+// WireComposioMail enables imported Composio warmup mailboxes.
+func (m *MailManager) WireComposioMail(c repository.ComposioMailClient) { m.composioMail = c }
 
 func NewMailManager(
 	onEvent func(eventType models.JobEventType, key string, body any) error,

@@ -81,6 +81,7 @@ func TestEventAvroReadsPreUpgradeEnvelopes(t *testing.T) {
 		want.TransportGeneration = [16]byte{}
 		want.SealedSecrets = ""
 		want.Push = nil
+		want.Composio = nil
 		want.Sync.State.TransportGeneration = [16]byte{}
 		want.Sync.State.FolderCoverageObservedAt = nil
 		want.Google.FullMailAccess = nil
@@ -112,7 +113,7 @@ func TestEventAvroReadsPreUpgradeEnvelopes(t *testing.T) {
 var branchesAfterFixtures = []any{"warmbly.events.JobEventWarmupRescued", "warmbly.events.JobEventPushState", "warmbly.events.SyncWake"}
 
 // fieldsAfterFixtures are record fields added after the fixtures were written.
-var fieldsAfterFixtures = []any{"transport_generation", "sealed_secrets", "tls_unverified", "tls_pin", "push", "folder_coverage_observed_at", "full_mail_access"}
+var fieldsAfterFixtures = []any{"transport_generation", "sealed_secrets", "tls_unverified", "tls_pin", "push", "folder_coverage_observed_at", "full_mail_access", "composio"}
 
 func preTransportSchema(t *testing.T, schema avro.Schema) avro.Schema {
 	t.Helper()

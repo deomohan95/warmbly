@@ -31,10 +31,16 @@ func ExecutionKey(data *models.AddWorkerEmail) [32]byte {
 		Token                          credential
 		SMTP, IMAP                     *models.Service
 		Skip                           []string
+		ComposioConnection             uuid.UUID
+		ComposioAccount                string
 	}{ID: data.ID, User: data.UserID, Org: data.OrganizationID, Provider: data.Type,
 		TransportGeneration: data.TransportGeneration,
 		Email:               data.Email, First: data.FirstName, Last: data.LastName, Brokered: data.Brokered,
 		ImapSync: data.Type == models.InboxProviderSMTPIMAP && data.ImapSync, SaveToSent: data.Type == models.InboxProviderSMTPIMAP && data.SavesSentCopy()}
+	if data.Composio != nil {
+		key.ComposioConnection = data.Composio.ConnectionID
+		key.ComposioAccount = data.Composio.ConnectedAccountID
+	}
 	if data.Type == models.InboxProviderGoogle && data.Google != nil && !data.Brokered {
 		key.Token = tokenKey(data.Google.Token)
 	}

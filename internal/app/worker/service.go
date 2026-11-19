@@ -82,6 +82,9 @@ func (s *WorkerService) Init() error {
 	if s.TokenBroker != nil {
 		s.mailManager.WireTokenBroker(s.TokenBroker)
 	}
+	if s.ComposioMail != nil {
+		s.mailManager.WireComposioMail(s.ComposioMail)
+	}
 	s.mailManager.ExecutorID, _ = uuid.Parse(s.ID)
 
 	return nil

@@ -60,6 +60,14 @@ type SmtpImapData struct {
 	overflowReported bool
 }
 
+// ComposioData contains only opaque routing identifiers and the internal
+// broker client. Provider credentials remain on the control plane.
+type ComposioData struct {
+	Client             repository.ComposioMailClient
+	ConnectionID       uuid.UUID
+	ConnectedAccountID string
+}
+
 type WMail struct {
 	TransportGeneration uuid.UUID
 	lifecycleMu         sync.Mutex
@@ -94,6 +102,7 @@ type WMail struct {
 	GoogleData   *GoogleData
 	GraphData    *GraphData
 	SmtpImapData *SmtpImapData
+	ComposioData *ComposioData
 
 	Cache                     *cache.Cache
 	Storage                   storage.Store
@@ -221,6 +230,14 @@ func NewWMail(
 		})
 	})
 	mail.tracker.transportGeneration = mail.TransportGeneration
+
+	if data.Composio != nil {
+		mail.ComposioData = &ComposioData{
+			ConnectionID: data.Composio.ConnectionID, ConnectedAccountID: data.Composio.ConnectedAccountID,
+		}
+		ready = true
+		return mail, nil
+	}
 
 	switch data.Type {
 	case models.InboxProviderGoogle:

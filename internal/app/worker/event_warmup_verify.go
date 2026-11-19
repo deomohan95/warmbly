@@ -14,6 +14,23 @@ import (
 
 // verifyWarmupRemoval reports where a warmup message the sync saw removed is.
 func (w *WorkerService) verifyWarmupRemoval(ctx context.Context, mail *wmail.WMail, action models.WarmupEmailAction) error {
+	if mail.ComposioData != nil && mail.ComposioData.Client != nil {
+		messageID := action.GmailID
+		if messageID == "" {
+			messageID = action.RFCMessageID
+		}
+		gone, err := mail.ComposioData.Client.VerifyRemoval(ctx, mail.ID, map[string]any{"message_id": messageID, "user_id": "me"})
+		if err != nil {
+			return fmt.Errorf("verify Composio warmup removal: %w", err)
+		}
+		outcome := models.WarmupRemovalPresent
+		if gone {
+			outcome = models.WarmupRemovalGone
+		}
+		return w.Produce(models.JobEventTypeWarmupRemovalChecked, action.EmailID.String(), &models.JobEventWarmupRemovalChecked{
+			UserID: action.UserID, EmailID: action.EmailID, RFCMessageID: action.RFCMessageID, Outcome: outcome, Recheck: action.Recheck,
+		})
+	}
 	outcome, err := locateWarmupMessage(ctx, mail, action.RFCMessageID)
 	if err != nil {
 		return fmt.Errorf("verify warmup removal: %w", err)

@@ -112,6 +112,27 @@ func TestAddEmailReportsAMailboxThatCannotLoad(t *testing.T) {
 	}
 }
 
+func TestComposioMailboxLoadsWithoutNativeCredentialsOrSync(t *testing.T) {
+	w := newLoadingWorker(&capturedEvents{})
+	client := &composioWorkerClientStub{}
+	w.mailManager.WireComposioMail(client)
+	id := uuid.New()
+	e := &models.AddWorkerEmail{
+		ID: id, UserID: uuid.New(), Type: models.InboxProviderGoogle, Email: "partner@example.test", Brokered: true,
+		Composio: &models.AddWorkerEmailComposioData{ConnectionID: uuid.New(), ConnectedAccountID: "ca_partner"},
+	}
+	if err := w.HandleAddEmail(t.Context(), e); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	mail, ok := w.loadedMailbox(ctx, id)
+	if !ok || mail.ComposioData == nil || mail.ComposioData.Client != client || mail.GoogleData != nil || mail.GraphData != nil {
+		t.Fatalf("mail = %+v, loaded = %v", mail, ok)
+	}
+	mail.Stop()
+}
+
 func TestAddEmailLoadsAndCommandsFindIt(t *testing.T) {
 	w := newLoadingWorker(&capturedEvents{})
 	id := uuid.New()

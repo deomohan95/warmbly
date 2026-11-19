@@ -12,6 +12,8 @@ import (
 // errBrokerUnavailable: a managed mailbox needs the backend's token broker.
 var errBrokerUnavailable = errors.New("cloud-managed mailbox needs ENCRYPTED_KEYS_BACKEND_URL and ENCRYPTED_KEYS_WORKER_TOKEN for brokered tokens")
 
+var errComposioBrokerUnavailable = errors.New("Composio warmup mailbox needs the internal mail broker")
+
 func (m *MailManager) AddWMail(
 	ctx context.Context,
 	data *models.AddWorkerEmail,
@@ -31,7 +33,10 @@ func (m *MailManager) AddWMail(
 	// Cfg is avro-excluded from the payload, so rebuild it from the worker's
 	// local oauth config for token refresh (no-op for smtp_imap).
 	data.Cfg = m.cfgFor(data.Type)
-	if data.Brokered {
+	if data.Composio != nil && m.composioMail == nil {
+		return errComposioBrokerUnavailable
+	}
+	if data.Brokered && data.Composio == nil {
 		if m.tokenBroker == nil {
 			return errBrokerUnavailable
 		}
@@ -59,6 +64,9 @@ func (m *MailManager) AddWMail(
 		// while the caller logs a successful load, so a mailbox that cannot
 		// authenticate looks connected and silently never sends or syncs.
 		return err
+	}
+	if newMail.ComposioData != nil {
+		newMail.ComposioData.Client = m.composioMail
 	}
 
 	// Built before the lock: NewWMail dials the server, and holding the lock

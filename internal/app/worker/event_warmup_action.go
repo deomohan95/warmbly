@@ -144,6 +144,8 @@ func (w *WorkerService) handleWarmupAction(ctx context.Context, action models.Wa
 		}
 	case hasWarmupAction(action.Actions, models.WarmupActionVerifyRemoval):
 		err = w.verifyWarmupRemoval(ctx, mail, action)
+	case mail.ComposioData != nil && mail.ComposioData.Client != nil:
+		err = w.runComposioWarmupActions(ctx, mail, action, rescue)
 	case mail.GoogleData != nil && mail.GoogleData.Client != nil:
 		err = w.runGoogleWarmupActions(ctx, mail, action, rescue)
 	case mail.GraphData != nil && mail.GraphData.Client != nil:
@@ -194,6 +196,94 @@ func (w *WorkerService) handleWarmupAction(ctx context.Context, action models.Wa
 		Strs("actions", action.Actions).
 		Msg("Warmup action gave up")
 	return nil
+}
+
+func (w *WorkerService) runComposioWarmupActions(ctx context.Context, mail *wmail.WMail, action models.WarmupEmailAction, rescue *string) error {
+	client := mail.ComposioData.Client
+	for _, act := range action.Actions {
+		operation, arguments, required := composioWarmupAction(mail.EmailType, act, action)
+		if operation == "" {
+			log.Debug().Str("action", act).Str("email_id", action.EmailID.String()).Msg("Composio warmup action is unsupported; skipping")
+			continue
+		}
+		_, err := client.Act(ctx, mail.ID, operation, arguments)
+		if err != nil {
+			if act == models.WarmupActionRescueFromSpam {
+				setRescue(rescue, models.WarmupRescueFailed)
+			}
+			if required {
+				return fmt.Errorf("%s warmup message through Composio: %w", act, err)
+			}
+			log.Error().Err(err).Str("action", act).Str("email_id", action.EmailID.String()).Msg("Best-effort Composio warmup action failed")
+			continue
+		}
+		if act == models.WarmupActionRescueFromSpam {
+			setRescue(rescue, models.WarmupRescueMoved)
+		}
+		if act == models.WarmupActionDelete {
+			if err := w.dropWarmupBody(ctx, mail, action, action.GmailID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func composioWarmupAction(provider models.InboxProvider, act string, action models.WarmupEmailAction) (models.ComposioMailOperation, map[string]any, bool) {
+	messageID := action.GmailID
+	if messageID == "" {
+		messageID = action.RFCMessageID
+	}
+	args := map[string]any{"message_id": messageID, "user_id": "me"}
+	switch act {
+	case models.WarmupActionMarkRead:
+		if provider == models.InboxProviderGoogle {
+			args["remove_label_ids"] = []string{"UNREAD"}
+		} else {
+			args["is_read"] = true
+		}
+		return models.ComposioMailMarkRead, args, false
+	case models.WarmupActionStar:
+		if provider == models.InboxProviderGoogle {
+			args["add_label_ids"] = []string{"STARRED"}
+		} else {
+			args["flag_status"] = "flagged"
+		}
+		return models.ComposioMailStar, args, false
+	case models.WarmupActionMarkImportant:
+		if provider == models.InboxProviderGoogle {
+			args["add_label_ids"] = []string{"IMPORTANT"}
+		} else {
+			args["importance"] = "high"
+		}
+		return models.ComposioMailImportant, args, false
+	case models.WarmupActionRescueFromSpam:
+		if provider == models.InboxProviderGoogle {
+			args["add_label_ids"] = []string{"INBOX"}
+			args["remove_label_ids"] = []string{"SPAM"}
+		} else {
+			args["destination_id"] = "inbox"
+		}
+		return models.ComposioMailRescue, args, false
+	case models.WarmupActionFile:
+		placement, _ := warmupFiling(action)
+		if provider == models.InboxProviderGoogle {
+			if placement != models.WarmupPlacementInbox {
+				args["remove_label_ids"] = []string{"INBOX"}
+			}
+		} else {
+			destination := "archive"
+			if placement == models.WarmupPlacementInbox {
+				destination = "inbox"
+			}
+			args["destination_id"] = destination
+		}
+		return models.ComposioMailRescue, args, true
+	case models.WarmupActionDelete:
+		return models.ComposioMailDelete, args, true
+	default:
+		return "", nil, false
+	}
 }
 
 func setRescue(rescue *string, outcome string) {

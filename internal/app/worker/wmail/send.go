@@ -196,12 +196,14 @@ func (w *WMail) Send(ctx context.Context, req *SendRequest) *SendResult {
 	for attempt := 0; attempt <= maxSendRetries; attempt++ {
 		result = &SendResult{Success: false, SentAt: time.Now()}
 
-		switch w.EmailType {
-		case models.InboxProviderGoogle:
+		switch {
+		case w.ComposioData != nil:
+			result = w.sendViaComposio(ctx, req, bodyHTML)
+		case w.EmailType == models.InboxProviderGoogle:
 			result = w.sendViaGmail(ctx, req, bodyHTML)
-		case models.InboxProviderOutlook:
+		case w.EmailType == models.InboxProviderOutlook:
 			result = w.sendViaGraph(ctx, req, bodyHTML)
-		case models.InboxProviderSMTPIMAP:
+		case w.EmailType == models.InboxProviderSMTPIMAP:
 			result = w.sendViaSMTP(ctx, req, bodyHTML)
 		default:
 			result.Error = errx.MError(
