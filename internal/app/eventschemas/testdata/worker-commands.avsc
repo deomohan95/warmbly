@@ -321,6 +321,29 @@
             },
             {
               "default": null,
+              "name": "composio",
+              "type": [
+                "null",
+                {
+                  "fields": [
+                    {
+                      "default": "",
+                      "name": "connection_id",
+                      "type": "string"
+                    },
+                    {
+                      "default": "",
+                      "name": "connected_account_id",
+                      "type": "string"
+                    }
+                  ],
+                  "name": "warmbly.events.AddWorkerEmailComposioData",
+                  "type": "record"
+                }
+              ]
+            },
+            {
+              "default": null,
               "name": "sync",
               "type": [
                 "null",

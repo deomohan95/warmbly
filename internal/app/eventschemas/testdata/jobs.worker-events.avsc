@@ -656,6 +656,11 @@
               ]
             },
             {
+              "default": false,
+              "name": "warmup_only",
+              "type": "boolean"
+            },
+            {
               "default": "",
               "name": "report_original_message_id",
               "type": "string"
