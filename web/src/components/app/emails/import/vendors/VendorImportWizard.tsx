@@ -43,12 +43,15 @@ function toItem(m: VendorMailbox, labelWorkspace: boolean): PickItem {
 
 export default function VendorImportWizard({
     initialConnectionId,
+    initialVendorId,
     onDone,
     onAllowance,
     onDirtyChange,
 }: {
     /** The account already picked when the wizard opens, such as one an agency holds for this client. */
     initialConnectionId?: string;
+    /** Open a new connection form for this vendor directly. */
+    initialVendorId?: string;
     onDone: () => void;
     onAllowance?: () => void;
     onDirtyChange?: (dirty: boolean) => void;
@@ -87,6 +90,7 @@ export default function VendorImportWizard({
             sourceDirty={formDirty}
             renderSource={(next) => (
                 <VendorAccountStep
+                    initialVendorId={initialVendorId}
                     catalog={catalog.data?.data ?? []}
                     catalogError={catalog.error ? buildError(catalog.error as unknown as AppError) : null}
                     connections={connections}

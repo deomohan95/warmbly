@@ -138,6 +138,7 @@ export default function AddEmailModal() {
     const [view, setView] = React.useState<View>("pick");
     // The vendor account an import opened from elsewhere starts on.
     const [vendorStart, setVendorStart] = React.useState<string | undefined>(undefined);
+    const [vendorTypeStart, setVendorTypeStart] = React.useState<string | undefined>(undefined);
     const [cloudAddress, setCloudAddress] = React.useState("");
     // A personal Gmail address typed on the sign-in panel, carried into the app-password walkthrough.
     const [appPasswordEmail, setAppPasswordEmail] = React.useState("");
@@ -203,6 +204,7 @@ export default function AddEmailModal() {
             setAllowanceOpen(false);
             setWizardDirty(false);
             setVendorStart(undefined);
+            setVendorTypeStart(undefined);
             resetOAuth();
             return;
         }
@@ -325,7 +327,13 @@ export default function AddEmailModal() {
                                                 onOpen={() => openAllowance(allowanceFull(allowance.data))}
                                             />
                                             <PickProvider
-                                                onPick={navigate}
+                                                onPick={(next, vendor) => {
+                                                    if (next === "vendor") {
+                                                        setVendorStart(undefined);
+                                                        setVendorTypeStart(vendor);
+                                                    }
+                                                    navigate(next);
+                                                }}
                                                 viaCloud={viaCloud}
                                                 open={user.addEmail}
                                                 cloudAddress={cloudAddress}
@@ -407,8 +415,9 @@ export default function AddEmailModal() {
                                     )}
                                     {view === "vendor" && (
                                         <VendorImportWizard
-                                            key={vendorStart ?? "vendor"}
+                                            key={vendorStart ?? vendorTypeStart ?? "vendor"}
                                             initialConnectionId={vendorStart}
+                                            initialVendorId={vendorTypeStart}
                                             onDone={finishWizard}
                                             onAllowance={() => openAllowance(allowanceFull(allowance.data))}
                                             onDirtyChange={setWizardDirty}
@@ -633,7 +642,7 @@ function PickProvider({
     cloudAddress,
     busy,
 }: {
-    onPick: (v: View) => void;
+    onPick: (v: View, vendor?: string) => void;
     viaCloud: boolean;
     /** The modal is open, so the import sources may be asked what they offer. */
     open: boolean;
@@ -645,8 +654,9 @@ function PickProvider({
     const vendorCatalog = useVendorCatalog(open);
     // A backend without the vendor service answers 404; anything else still offers the route.
     const vendorsOff = (vendorCatalog.error as AppError | null)?.status === 404;
+    const composio = vendorCatalog.data?.data.some((vendor) => vendor.id === "composio");
 
-    const rows: Array<{ key: View; icon: React.ReactNode; title: string; sub: string }> = [
+    const rows: Array<{ key: View; icon: React.ReactNode; title: string; sub: string; vendor?: string }> = [
         { key: "google", icon: <Google className="w-5 h-5" />, title: "Google", sub: "Gmail and Google Workspace" },
         { key: "microsoft", icon: <Outlook className="w-5 h-5" />, title: "Microsoft", sub: "Outlook and Microsoft 365" },
         {
@@ -661,6 +671,15 @@ function PickProvider({
             title: "Import mailboxes",
             sub: "CSV, spreadsheet or pasted list. Server settings are detected for you.",
         },
+        ...(composio
+            ? [{
+                  key: "vendor" as View,
+                  vendor: "composio",
+                  icon: <ProviderLogo id="composio" size="md" framed={false} />,
+                  title: "Composio",
+                  sub: "Use connected Gmail and Outlook accounts as warmup partners.",
+              }]
+            : []),
         ...(vendorsOff
             ? []
             : [
@@ -677,10 +696,10 @@ function PickProvider({
             {viaCloud && <CloudMailboxPicker initialSearch={cloudAddress} />}
             {rows.map((r, i) => (
                 <motion.button
-                    key={r.key}
+                    key={`${r.key}-${r.vendor ?? "all"}`}
                     type="button"
                     disabled={busy}
-                    onClick={() => onPick(r.key)}
+                    onClick={() => onPick(r.key, r.vendor)}
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ delay: 0.04 + i * 0.04, duration: 0.18, ease: "easeOut" }}

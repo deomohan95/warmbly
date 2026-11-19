@@ -203,6 +203,7 @@ const VENDOR_LABELS: Record<string, string> = {
     maildoso: "Maildoso",
     cheapinboxes: "Cheap Inboxes",
     scaledmail: "ScaledMail",
+    composio: "Composio",
 };
 
 export const GRANT_PROVIDER_LABELS: Record<GrantProvider, string> = {

@@ -54,6 +54,7 @@ function hostOf(url: string): string {
 }
 
 export default function VendorAccountStep({
+    initialVendorId,
     catalog,
     catalogError,
     connections,
@@ -62,6 +63,7 @@ export default function VendorAccountStep({
     onSelect,
     onDirtyChange,
 }: {
+    initialVendorId?: string;
     catalog: VendorCatalogEntry[];
     catalogError?: string | null;
     connections: VendorConnection[];
@@ -76,7 +78,8 @@ export default function VendorAccountStep({
     const googleSignin = !!useGrantConfig(true).data?.google_mailbox_client_id;
     const [mode, setMode] = React.useState<Mode | null>(null);
     // With nothing saved yet, the vendor grid is the first screen.
-    const current: Mode = mode ?? (connections.length > 0 ? { kind: "list" } : { kind: "vendors" });
+    const initialVendor = catalog.find((vendor) => vendor.id === initialVendorId);
+    const current: Mode = mode ?? (initialVendor ? { kind: "form", vendor: initialVendor } : connections.length > 0 ? { kind: "list" } : { kind: "vendors" });
     const [formDirty, setFormDirty] = React.useState(false);
     React.useEffect(() => {
         onDirtyChange(current.kind === "form" && formDirty);
@@ -510,6 +513,12 @@ function VendorKeyForm({
                     </div>
                 );
             })}
+
+            {vendor.id === "composio" && (
+                <Banner tone="sky" title="Warmup partners only">
+                    Active Gmail and Outlook connections are imported at 5 warmup emails a day, ramping +1 a day to 10. They stay out of campaigns, direct mail and test sends.
+                </Banner>
+            )}
 
             <div>
                 <Label>
