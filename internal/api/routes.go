@@ -228,6 +228,7 @@ func Run(
 		node.POST("/worker/warmup-actions", h.InternalWarmupActions)
 		node.POST("/worker/warmup-actions/defer", h.InternalWarmupFilingDeferral)
 		node.POST("/worker/diagnostic-auth", h.InternalDiagnosticAuth)
+		node.POST("/composio/mailboxes/:id/action", h.InternalComposioMailAction)
 	}
 
 	// The role-agnostic node heartbeat. A node still sending INTERNAL_API_TOKEN

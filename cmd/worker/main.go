@@ -118,6 +118,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	composioMail, err := repository.NewHTTPComposioMailClient(internalBaseURL, internalToken)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	// Blob storage (S3 by default, filesystem when BLOB_PROVIDER=filesystem).
 	s3Client, err := storage.NewFromEnv(ctx, awscfg, "main")
@@ -189,6 +193,7 @@ func main() {
 		SyncContextRepository:     syncContextRepo,
 		OauthInbox:                &oauthInbox,
 		TokenBroker:               tokenBroker,
+		ComposioMail:              composioMail,
 	}
 
 	if err := workerService.Init(); err != nil {

@@ -60,6 +60,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/clientreport"
 	"github.com/warmbly/warmbly/internal/app/cloudlink"
 	"github.com/warmbly/warmbly/internal/app/compose"
+	"github.com/warmbly/warmbly/internal/app/composiomail"
 	"github.com/warmbly/warmbly/internal/app/connectlink"
 	"github.com/warmbly/warmbly/internal/app/contact"
 	"github.com/warmbly/warmbly/internal/app/contactimport"
@@ -347,6 +348,7 @@ func main() {
 
 	// Warmup
 	var warmupService warmupapp.Service
+	var composioMailService *composiomail.Service
 
 	// Per-mailbox human sending behaviour (rolled workday, daily/hourly
 	// ceilings, send spacing) — consumed by the schedulers and the dashboard.
@@ -2177,8 +2179,9 @@ func main() {
 				return mailvendor.New(vendor, fields, mailvendor.WithBaseURL(u+"/"+vendor))
 			}
 		}
+		vendorConnectionRepo := repository.NewVendorConnectionRepository(primaryDB)
 		vendorConnService = vendorconn.NewService(vendorconn.Deps{
-			Repo:      repository.NewVendorConnectionRepository(primaryDB),
+			Repo:      vendorConnectionRepo,
 			Cipher:    cipherService,
 			Mailboxes: emailRepostory,
 			Reconnect: emailService,
@@ -2186,6 +2189,9 @@ func main() {
 			Consent:   emailService,
 			Cache:     cache,
 			NewClient: sandboxVendors,
+		})
+		composioMailService = composiomail.New(composiomail.Deps{
+			Mailboxes: emailRepostory, Connections: vendorConnectionRepo, Cipher: cipherService,
 		})
 		// A client names its own vendor account on a connect link.
 		if connectLinkService != nil {
@@ -2860,6 +2866,7 @@ func main() {
 		CrossOrgCopy:     crossOrgCopyService,
 		EmailSendService: emailSendService,
 		ComposeService:   composeService,
+		ComposioMail:     composioMailService,
 
 		// Admin
 		AdminService:         adminService,

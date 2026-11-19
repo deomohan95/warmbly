@@ -40,6 +40,9 @@ type WorkerService struct {
 	// TokenBroker serves mailboxes managed by Warmbly Cloud (brokered access
 	// tokens over the internal API). Optional: nil refuses such mailboxes.
 	TokenBroker repository.BrokeredTokenClient
+	// ComposioMail is the credential-free broker client used by Composio-backed
+	// warmup mailboxes. Task-specific routing is wired by the mail manager.
+	ComposioMail repository.ComposioMailClient
 
 	mailManager *mailmanager.MailManager
 	// loads holds the mailboxes being loaded, so a republished ADD_EMAIL never dials twice.

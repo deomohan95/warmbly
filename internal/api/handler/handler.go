@@ -225,6 +225,9 @@ type Handler struct {
 	// Compose mailbox picker: scores the org's mailboxes for a recipient
 	// (affinity, budget, auth health) and backs auto selection.
 	ComposeService compose.Service
+	// ComposioMail brokers warmup-only mail actions without exposing the
+	// workspace's Composio API key to worker nodes.
+	ComposioMail ComposioMailService
 
 	// Admin
 	AdminService         admin.AdminService
