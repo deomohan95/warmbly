@@ -31,6 +31,18 @@ func (warmupInboxEmailRepo) GetByID(context.Context, uuid.UUID) (*models.Email, 
 	return nil, nil
 }
 
+func TestComposioWarmupMailboxDoesNotExposeOrdinaryMail(t *testing.T) {
+	inbox := &warmupInboxRepo{}
+	s := &JobsService{UniboxRepository: inbox}
+	err := s.HandleNewEmail(t.Context(), &models.JobEventNewEmail{UserID: uuid.New(), WarmupOnly: true, Message: &models.EmailMessageStoreData{
+		ID: uuid.New(), EmailID: uuid.New(), MessageID: "<ordinary@example.test>",
+		FromAddr: []string{"person@example.test"}, Subject: "Ordinary mail", Folder: models.FolderInbox,
+	}})
+	if err != nil || inbox.entries != 0 {
+		t.Fatalf("error = %v, inbox entries = %d", err, inbox.entries)
+	}
+}
+
 func TestHandleNewEmailKeepsLocalWarmupSentCopyOutOfInbox(t *testing.T) {
 	account, token := uuid.New(), uuid.New()
 	inbox := &warmupInboxRepo{}

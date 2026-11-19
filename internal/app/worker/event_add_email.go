@@ -118,6 +118,7 @@ func (w *WorkerService) loadMailbox(ctx context.Context, e *models.AddWorkerEmai
 		return
 	}
 	if e.Composio != nil {
+		go mail.StartComposioWarmupPoller(mail.Ctx)
 		log.Info().Str("email_id", e.ID.String()).Str("email", e.Email).Msg("Composio warmup account added (targeted sync only)")
 		return
 	}

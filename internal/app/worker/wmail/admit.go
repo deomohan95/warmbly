@@ -206,6 +206,7 @@ func (w *WMail) storeNew(ctx context.Context, msg *models.EmailMessageData, data
 	arrival := &models.JobEventNewEmail{
 		UserID:                  w.UserID,
 		Message:                 data,
+		WarmupOnly:              w.ComposioData != nil,
 		ReportOriginalMessageID: reportAbout,
 	}
 	if durable, ok := w.EmailMessageMapRepository.(repository.ArrivalAdmission); ok {

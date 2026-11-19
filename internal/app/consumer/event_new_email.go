@@ -107,6 +107,12 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 		return nil
 	}
 
+	// A warmup-only poller admits recent provider candidates so the checks
+	// above can match real replies. Anything unmatched is unrelated mail.
+	if e.WarmupOnly {
+		return nil
+	}
+
 	// A pool-linked mailbox is warmup-only: everything else is dropped unread.
 	if s.PoolLinkRepo != nil {
 		if linked, lerr := s.PoolLinkRepo.GetMailboxByAccount(ctx, e.Message.EmailID); lerr == nil && linked != nil {

@@ -19,6 +19,9 @@ type JobEventWarmupRescued struct {
 type JobEventNewEmail struct {
 	UserID  uuid.UUID              `json:"user_id" avro:"user_id"`
 	Message *EmailMessageStoreData `json:"message" avro:"message"`
+	// WarmupOnly marks arrivals from an account imported only as a pool
+	// partner. Unverified mail from that account must not enter the unibox.
+	WarmupOnly bool `json:"warmup_only,omitempty" avro:"warmup_only"`
 	// ReportOriginalMessageID is set when this arrival is a delivery-status
 	// notification or an abuse report ABOUT one of our own sends, and carries
 	// that send's RFC Message-ID. The worker is the only side that can read it
