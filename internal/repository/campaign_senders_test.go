@@ -110,3 +110,22 @@ func TestResolveCampaignSenderPoolExplicitStillUnionsItsTags(t *testing.T) {
 		t.Error("the explicit strategy still reached for every active mailbox")
 	}
 }
+
+func TestResolveCampaignSenderPoolExcludesWarmupOnlyMailboxes(t *testing.T) {
+	sending := models.Email{ID: uuid.New(), Vendor: "inboxkit"}
+	warmupOnly := models.Email{ID: uuid.New(), Vendor: "composio"}
+	for _, src := range []*stubSenderSource{
+		{explicit: []CampaignSenderAccount{{Account: warmupOnly}, {Account: sending}}},
+		{tagged: []models.Email{warmupOnly, sending}},
+		{all: []models.Email{warmupOnly, sending}},
+	} {
+		campaign := testCampaign("tags")
+		if len(src.tagged) > 0 {
+			campaign.EmailTags = []string{"sales"}
+		}
+		pool, xerr := ResolveCampaignSenderPool(t.Context(), src, campaign)
+		if xerr != nil || len(pool.Accounts) != 1 || pool.Accounts[0].ID != sending.ID {
+			t.Fatalf("pool = %+v, error = %v", pool.Accounts, xerr)
+		}
+	}
+}

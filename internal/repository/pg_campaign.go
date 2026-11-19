@@ -2163,16 +2163,19 @@ func syncCampaignSendersTx(ctx context.Context, tx pgx.Tx, campaignID uuid.UUID,
 	if orgID != "" {
 		ownerCol, ownerVal = "organization_id", orgID
 	}
-	var ownedCount int
+	var ownedCount, sendableCount int
 	if err := tx.QueryRow(ctx,
-		`SELECT COUNT(*) FROM email_accounts WHERE `+ownerCol+` = $1 AND id = ANY($2)`,
+		`SELECT COUNT(*), COUNT(*) FILTER (WHERE campaign_limit > 0) FROM email_accounts WHERE `+ownerCol+` = $1 AND id = ANY($2)`,
 		ownerVal, accountIDs,
-	).Scan(&ownedCount); err != nil {
+	).Scan(&ownedCount, &sendableCount); err != nil {
 		db.CaptureError(err, "campaign_senders ownership", []any{ownerVal}, "queryrow")
 		return nil, errx.InternalError()
 	}
 	if ownedCount != len(accountIDs) {
 		return nil, errx.New(errx.BadRequest, "one or more sender mailboxes do not belong to this account")
+	}
+	if sendableCount != len(accountIDs) {
+		return nil, errx.New(errx.BadRequest, "warmup-only mailboxes cannot send campaigns")
 	}
 
 	// Delete rows that are no longer in the set (CASCADE-safe; preserves the

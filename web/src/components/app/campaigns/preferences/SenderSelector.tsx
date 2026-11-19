@@ -53,7 +53,8 @@ export default function SenderSelector({
         () => [...(profile?.user.tags ?? [])].sort((a, b) => a.position - b.position),
         [profile?.user.tags],
     );
-    const { emails, isLoading } = useEmails({ query: "", tag: "" });
+    const { emails: allEmails, isLoading } = useEmails({ query: "", tag: "" });
+    const emails = React.useMemo(() => allEmails.filter((email) => email.campaign_limit > 0), [allEmails]);
 
     const [open, setOpen] = React.useState(false);
     const [query, setQuery] = React.useState("");

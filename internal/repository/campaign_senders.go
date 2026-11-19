@@ -43,9 +43,12 @@ func ResolveCampaignSenderPool(ctx context.Context, repo CampaignSenderSource, c
 	if err != nil {
 		return pool, err
 	}
-	pool.Explicit = explicit
 	seen := map[string]bool{}
 	for _, snd := range explicit {
+		if snd.Account.WarmupOnly() {
+			continue
+		}
+		pool.Explicit = append(pool.Explicit, snd)
 		pool.Accounts = append(pool.Accounts, snd.Account)
 		seen[snd.Account.ID.String()] = true
 	}
@@ -55,7 +58,7 @@ func ResolveCampaignSenderPool(ctx context.Context, repo CampaignSenderSource, c
 			return pool, err
 		}
 		for _, acct := range tagged {
-			if !seen[acct.ID.String()] {
+			if !acct.WarmupOnly() && !seen[acct.ID.String()] {
 				pool.Accounts = append(pool.Accounts, acct)
 				seen[acct.ID.String()] = true
 			}
@@ -66,7 +69,11 @@ func ResolveCampaignSenderPool(ctx context.Context, repo CampaignSenderSource, c
 		if err != nil {
 			return pool, err
 		}
-		pool.Accounts = all
+		for _, acct := range all {
+			if !acct.WarmupOnly() {
+				pool.Accounts = append(pool.Accounts, acct)
+			}
+		}
 	}
 	return pool, nil
 }

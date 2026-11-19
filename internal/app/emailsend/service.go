@@ -197,6 +197,9 @@ func (s *emailSendService) SendEmail(ctx context.Context, userID, orgID, account
 	if account == nil || account.OrganizationID == nil || *account.OrganizationID != orgID {
 		return nil, errx.New(errx.NotFound, "email account not found")
 	}
+	if account.WarmupOnly() {
+		return nil, errx.New(errx.BadRequest, "warmup-only mailboxes cannot send direct email")
+	}
 
 	// Check CanUseUnibox feature gate
 	if s.featureGate != nil {

@@ -99,6 +99,9 @@ func (s *service) Candidates(ctx context.Context, userID, orgID uuid.UUID, addre
 
 	candidates := make([]Candidate, 0, len(accounts))
 	for _, a := range accounts {
+		if a.WarmupOnly() {
+			continue
+		}
 		c := Candidate{
 			Account:    a,
 			SentToday:  sent[a.ID],

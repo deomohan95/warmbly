@@ -40,6 +40,9 @@ func (s *tasksService) SendTestEmail(ctx context.Context, orgID uuid.UUID, accou
 	if err != nil || account == nil || account.OrganizationID == nil || *account.OrganizationID != orgID {
 		return errx.New(errx.NotFound, "email account not found")
 	}
+	if account.WarmupOnly() {
+		return errx.New(errx.BadRequest, "warmup-only mailboxes cannot send campaign tests")
+	}
 
 	renderFor := testContact(recipient)
 	if contact != nil {

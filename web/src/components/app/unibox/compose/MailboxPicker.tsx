@@ -93,7 +93,10 @@ export default function MailboxPicker({
         };
     }, [open, measure]);
 
-    const accounts = React.useMemo(() => candidates?.accounts ?? [], [candidates]);
+    const accounts = React.useMemo(
+        () => (candidates?.accounts ?? []).filter((account) => account.daily_limit > 0),
+        [candidates],
+    );
 
     // Tag ids per account come from the store's full mailbox records; only
     // tags actually used by a listed account are offered as filters.

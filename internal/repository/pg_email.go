@@ -88,11 +88,11 @@ type EmailRepository interface {
 	Search(ctx context.Context, userID, search string, cursor, tag *string, limit int32, allowedAccountIDs []uuid.UUID) (*models.EmailsResult, *errx.Error)
 	Get(ctx context.Context, userID, emailAccountID string) (*models.Email, *errx.Error)
 	GetByID(ctx context.Context, emailAccountID uuid.UUID) (*models.Email, *errx.Error)
-	// GetByTags returns the scope's active mailboxes carrying any of the tags.
+	// GetByTags returns the scope's campaign-eligible active mailboxes carrying any of the tags.
 	GetByTags(ctx context.Context, scope AccountScope, tags []string) ([]models.Email, *errx.Error)
-	// GetAllActiveInScope returns every active mailbox in the scope (no
-	// tag/sender filter) — the "all" sender pool used when a campaign picks
-	// neither tags nor explicit accounts.
+	// GetAllActiveInScope returns every campaign-eligible active mailbox in the
+	// scope (no tag/sender filter) — the "all" sender pool used when a campaign
+	// picks neither tags nor explicit accounts.
 	GetAllActiveInScope(ctx context.Context, scope AccountScope) ([]models.Email, *errx.Error)
 	// GetByCampaignSenders returns the active mailboxes in a campaign's explicit
 	// sender pool, carrying each sender's rotation metadata (weight,
@@ -2590,7 +2590,7 @@ func (r *emailRepository) SetSendIdentity(ctx context.Context, emailAccountID uu
 	return nil
 }
 
-// GetByTags retrieves the scope's active mailboxes matching any of the tags.
+// GetByTags retrieves the scope's campaign-eligible active mailboxes matching any tag.
 // Tags themselves are owned by a user, not an organization, so a multi-org
 // user's tag can span workspaces — the scope predicate is what keeps the
 // resolved senders inside one tenant.
@@ -2614,6 +2614,7 @@ func (r *emailRepository) GetByTags(ctx context.Context, scope AccountScope, tag
 		WHERE ea.organization_id = $1
 		  AND eat.tag_id = ANY($2)
 		  AND ea.status = 'active'
+		  AND ea.campaign_limit > 0
 		  -- A seed mailbox is a placement test inbox and never sends campaign mail.
 		  AND ea.seed_scope IS NULL
 		ORDER BY ea.id
@@ -2650,8 +2651,8 @@ func (r *emailRepository) GetByTags(ctx context.Context, scope AccountScope, tag
 	return emails, nil
 }
 
-// GetAllActiveInScope returns every active mailbox in the scope (the "all"
-// sender pool). Same projection as GetByTags, without the tag join.
+// GetAllActiveInScope returns every campaign-eligible active mailbox in the
+// scope (the "all" sender pool). Same projection as GetByTags, without the tag join.
 func (r *emailRepository) GetAllActiveInScope(ctx context.Context, scope AccountScope) ([]models.Email, *errx.Error) {
 	orgID, ok := scope.tenant()
 	if !ok {
@@ -2670,6 +2671,7 @@ func (r *emailRepository) GetAllActiveInScope(ctx context.Context, scope Account
 		FROM email_accounts ea
 		WHERE ea.organization_id = $1
 		  AND ea.status = 'active'
+		  AND ea.campaign_limit > 0
 		  -- A seed mailbox is a placement test inbox and never sends campaign mail.
 		  AND ea.seed_scope IS NULL
 		ORDER BY ea.id
@@ -2742,6 +2744,7 @@ func (r *emailRepository) GetByCampaignSenders(ctx context.Context, scope Accoun
 		  AND cs.enabled
 		  AND ea.organization_id = $1
 		  AND ea.status = 'active'
+		  AND ea.campaign_limit > 0
 		  -- A seed mailbox is a placement test inbox and never sends campaign mail.
 		  AND ea.seed_scope IS NULL
 		ORDER BY ea.id
