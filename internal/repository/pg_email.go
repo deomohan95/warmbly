@@ -1157,7 +1157,7 @@ func (r *emailRepository) NewManagedAccount(ctx context.Context, userID string, 
 
 func (r *emailRepository) NewComposioAccount(ctx context.Context, userID string, data models.NewComposioAccount) (*models.Email, *errx.Error) {
 	if data.OrganizationID == nil || data.VendorConnectionID == uuid.Nil || strings.TrimSpace(data.ConnectedAccountID) == "" ||
-		(data.Provider != models.InboxProviderGoogle && data.Provider != models.InboxProviderOutlook) {
+		data.Provider != models.InboxProviderGoogle {
 		return nil, errx.ErrInvalid
 	}
 	tx, err := r.DB.Begin(ctx)
@@ -1615,7 +1615,10 @@ func (r *emailRepository) Update(ctx context.Context, orgID, emailAccountID stri
 		}
 	}
 	if udata.CampaignLimit != nil {
-		setClauses = append(setClauses, fmt.Sprintf("%s = $%d", "campaign_limit", argPos))
+		setClauses = append(setClauses, fmt.Sprintf(`campaign_limit = CASE WHEN EXISTS (
+			SELECT 1 FROM mailbox_vendor_connections vc
+			WHERE vc.id = email_accounts.vendor_connection_id AND vc.vendor = 'composio'
+		) THEN 0 ELSE $%d END`, argPos))
 		args = append(args, *udata.CampaignLimit)
 		argPos++
 	}
@@ -2615,6 +2618,7 @@ func (r *emailRepository) GetByTags(ctx context.Context, scope AccountScope, tag
 		  AND eat.tag_id = ANY($2)
 		  AND ea.status = 'active'
 		  AND ea.campaign_limit > 0
+		  AND NOT EXISTS (SELECT 1 FROM mailbox_vendor_connections vc WHERE vc.id=ea.vendor_connection_id AND vc.vendor='composio')
 		  -- A seed mailbox is a placement test inbox and never sends campaign mail.
 		  AND ea.seed_scope IS NULL
 		ORDER BY ea.id
@@ -2672,6 +2676,7 @@ func (r *emailRepository) GetAllActiveInScope(ctx context.Context, scope Account
 		WHERE ea.organization_id = $1
 		  AND ea.status = 'active'
 		  AND ea.campaign_limit > 0
+		  AND NOT EXISTS (SELECT 1 FROM mailbox_vendor_connections vc WHERE vc.id=ea.vendor_connection_id AND vc.vendor='composio')
 		  -- A seed mailbox is a placement test inbox and never sends campaign mail.
 		  AND ea.seed_scope IS NULL
 		ORDER BY ea.id
@@ -2745,6 +2750,7 @@ func (r *emailRepository) GetByCampaignSenders(ctx context.Context, scope Accoun
 		  AND ea.organization_id = $1
 		  AND ea.status = 'active'
 		  AND ea.campaign_limit > 0
+		  AND NOT EXISTS (SELECT 1 FROM mailbox_vendor_connections vc WHERE vc.id=ea.vendor_connection_id AND vc.vendor='composio')
 		  -- A seed mailbox is a placement test inbox and never sends campaign mail.
 		  AND ea.seed_scope IS NULL
 		ORDER BY ea.id

@@ -43,6 +43,19 @@ type fakeExecutor struct {
 	err  error
 }
 
+type warmupAccess struct {
+	token   uuid.UUID
+	allowed bool
+}
+
+func (w warmupAccess) MatchArrival(context.Context, uuid.UUID, string, string, string) (uuid.UUID, bool, error) {
+	return w.token, w.token != uuid.Nil, nil
+}
+
+func (w warmupAccess) CanAct(context.Context, uuid.UUID, uuid.UUID, string) (bool, error) {
+	return w.allowed, nil
+}
+
 func (e *fakeExecutor) Execute(_ context.Context, key, account, action string, arguments map[string]any) (json.RawMessage, error) {
 	e.call = executeCall{key: key, account: account, action: action, arguments: arguments}
 	return e.data, e.err
@@ -71,7 +84,7 @@ func composioFixture(t *testing.T, provider string) (*Service, *fakeExecutor, *m
 		Connections: connectionStore{connection: &models.VendorConnection{
 			ID: connectionID, OrganizationID: org, Vendor: "composio", Status: "active", Credentials: sealed,
 		}},
-		Cipher: keys, Executor: executor,
+		Cipher: keys, Executor: executor, Warmup: warmupAccess{allowed: true},
 	})
 	return service, executor, mailbox
 }
@@ -88,23 +101,12 @@ func TestComposioBrokerMapsOnlyAllowedProviderActions(t *testing.T) {
 		{"gmail", "important", "GMAIL_ADD_LABEL_TO_EMAIL"},
 		{"gmail", "rescue", "GMAIL_ADD_LABEL_TO_EMAIL"},
 		{"gmail", "delete", "GMAIL_DELETE_MESSAGE"},
-		{"gmail", "verify_removal", "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"},
-		{"outlook", "send", "OUTLOOK_SEND_EMAIL"},
-		{"outlook", "reply", "OUTLOOK_REPLY_EMAIL"},
-		{"outlook", "search_warmup", "OUTLOOK_SEARCH_MESSAGES"},
-		{"outlook", "mark_read", "OUTLOOK_UPDATE_EMAIL"},
-		{"outlook", "star", "OUTLOOK_UPDATE_EMAIL"},
-		{"outlook", "important", "OUTLOOK_UPDATE_EMAIL"},
-		{"outlook", "rescue", "OUTLOOK_MOVE_MESSAGE"},
-		{"outlook", "delete", "OUTLOOK_DELETE_MESSAGE"},
-		{"outlook", "verify_removal", "OUTLOOK_GET_MESSAGE"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.provider+"/"+tc.operation, func(t *testing.T) {
 			svc, executor, box := composioFixture(t, tc.provider)
-			out, xerr := svc.Execute(t.Context(), box.ID, models.ComposioMailRequest{
-				Operation: models.ComposioMailOperation(tc.operation), Arguments: map[string]any{"message_id": "m1"},
-			})
+			operation := models.ComposioMailOperation(tc.operation)
+			out, xerr := svc.Execute(t.Context(), box.ID, models.ComposioMailRequest{Operation: operation, Arguments: validArguments(operation)})
 			if xerr != nil || string(out.Data) != `{"id":"provider-message"}` {
 				t.Fatalf("response = %+v, error = %v", out, xerr)
 			}
@@ -115,7 +117,26 @@ func TestComposioBrokerMapsOnlyAllowedProviderActions(t *testing.T) {
 	}
 }
 
+func validArguments(operation models.ComposioMailOperation) map[string]any {
+	switch operation {
+	case models.ComposioMailSend:
+		return map[string]any{"recipient_email": "to@example.test", "subject": "hello"}
+	case models.ComposioMailSearchWarmup:
+		return map[string]any{"query": "after:1"}
+	case models.ComposioMailReply:
+		return map[string]any{"thread_id": "abc123", "internal_id": uuid.NewString()}
+	default:
+		return map[string]any{"message_id": "abc123", "internal_id": uuid.NewString()}
+	}
+}
+
 func TestComposioBrokerRejectsMailboxAndSecretConfusion(t *testing.T) {
+	t.Run("outlook mailbox", func(t *testing.T) {
+		svc, executor, box := composioFixture(t, "outlook")
+		if _, xerr := svc.Execute(t.Context(), box.ID, models.ComposioMailRequest{Operation: "send"}); xerr == nil || xerr.Code != errx.BadRequest || executor.call.action != "" {
+			t.Fatalf("error = %v, call = %+v", xerr, executor.call)
+		}
+	})
 	t.Run("missing mailbox", func(t *testing.T) {
 		svc, _, _ := composioFixture(t, "gmail")
 		svc.mailboxes = mailboxStore{xerr: errx.ErrNotFound}
@@ -162,6 +183,28 @@ func TestComposioBrokerRejectsMailboxAndSecretConfusion(t *testing.T) {
 	})
 }
 
+func TestComposioBrokerMatchesBeforePersistingAndBindsActions(t *testing.T) {
+	token := uuid.New()
+	t.Run("match does not call provider", func(t *testing.T) {
+		svc, executor, box := composioFixture(t, "gmail")
+		svc.warmup = warmupAccess{token: token}
+		out, xerr := svc.Execute(t.Context(), box.ID, models.ComposioMailRequest{Operation: models.ComposioMailMatchWarmup, Arguments: map[string]any{
+			"sender": "partner@example.test", "message_id": "<warm@example.test>", "subject": "hello",
+		}})
+		if xerr != nil || out.Token != token.String() || executor.call.action != "" {
+			t.Fatalf("response = %+v, error = %v, call = %+v", out, xerr, executor.call)
+		}
+	})
+	t.Run("unverified message cannot be changed", func(t *testing.T) {
+		svc, executor, box := composioFixture(t, "gmail")
+		svc.warmup = warmupAccess{allowed: false}
+		_, xerr := svc.Execute(t.Context(), box.ID, models.ComposioMailRequest{Operation: models.ComposioMailMarkRead, Arguments: validArguments(models.ComposioMailMarkRead)})
+		if !errors.Is(xerr, errx.ErrNotFound) || executor.call.action != "" {
+			t.Fatalf("error = %v, call = %+v", xerr, executor.call)
+		}
+	})
+}
+
 func TestComposioBrokerReturnsBoundedRateLimitMetadata(t *testing.T) {
 	svc, executor, box := composioFixture(t, "gmail")
 	executor.err = &ProviderError{Status: 429, RetryAfter: 17, Message: "provider detail that is not returned"}
@@ -172,10 +215,10 @@ func TestComposioBrokerReturnsBoundedRateLimitMetadata(t *testing.T) {
 }
 
 func TestComposioBrokerMapsInvalidKeyWithoutProviderDetail(t *testing.T) {
-	svc, executor, box := composioFixture(t, "outlook")
+	svc, executor, box := composioFixture(t, "gmail")
 	executor.err = &ProviderError{Status: 401, Message: "secret upstream diagnostic"}
 	_, xerr := svc.Execute(t.Context(), box.ID, models.ComposioMailRequest{Operation: models.ComposioMailSend})
-	if xerr == nil || xerr.Code != errx.BadRequest || xerr.ResponseCode() != "composio_key_invalid" || strings.Contains(xerr.Message, "upstream") {
+	if xerr == nil || xerr.Code != errx.Unauthorized || xerr.ResponseCode() != "composio_key_invalid" || strings.Contains(xerr.Message, "upstream") {
 		t.Fatalf("error = %+v", xerr)
 	}
 }

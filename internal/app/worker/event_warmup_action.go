@@ -230,53 +230,32 @@ func (w *WorkerService) runComposioWarmupActions(ctx context.Context, mail *wmai
 }
 
 func composioWarmupAction(provider models.InboxProvider, act string, action models.WarmupEmailAction) (models.ComposioMailOperation, map[string]any, bool) {
+	if provider != models.InboxProviderGoogle {
+		return "", nil, false
+	}
 	messageID := action.GmailID
 	if messageID == "" {
 		messageID = action.RFCMessageID
 	}
-	args := map[string]any{"message_id": messageID, "user_id": "me"}
+	args := map[string]any{"message_id": messageID, "user_id": "me", "internal_id": action.InternalID}
 	switch act {
 	case models.WarmupActionMarkRead:
-		if provider == models.InboxProviderGoogle {
-			args["remove_label_ids"] = []string{"UNREAD"}
-		} else {
-			args["is_read"] = true
-		}
+		args["remove_label_ids"] = []string{"UNREAD"}
 		return models.ComposioMailMarkRead, args, false
 	case models.WarmupActionStar:
-		if provider == models.InboxProviderGoogle {
-			args["add_label_ids"] = []string{"STARRED"}
-		} else {
-			args["flag_status"] = "flagged"
-		}
+		args["add_label_ids"] = []string{"STARRED"}
 		return models.ComposioMailStar, args, false
 	case models.WarmupActionMarkImportant:
-		if provider == models.InboxProviderGoogle {
-			args["add_label_ids"] = []string{"IMPORTANT"}
-		} else {
-			args["importance"] = "high"
-		}
+		args["add_label_ids"] = []string{"IMPORTANT"}
 		return models.ComposioMailImportant, args, false
 	case models.WarmupActionRescueFromSpam:
-		if provider == models.InboxProviderGoogle {
-			args["add_label_ids"] = []string{"INBOX"}
-			args["remove_label_ids"] = []string{"SPAM"}
-		} else {
-			args["destination_id"] = "inbox"
-		}
+		args["add_label_ids"] = []string{"INBOX"}
+		args["remove_label_ids"] = []string{"SPAM"}
 		return models.ComposioMailRescue, args, false
 	case models.WarmupActionFile:
 		placement, _ := warmupFiling(action)
-		if provider == models.InboxProviderGoogle {
-			if placement != models.WarmupPlacementInbox {
-				args["remove_label_ids"] = []string{"INBOX"}
-			}
-		} else {
-			destination := "archive"
-			if placement == models.WarmupPlacementInbox {
-				destination = "inbox"
-			}
-			args["destination_id"] = destination
+		if placement != models.WarmupPlacementInbox {
+			args["remove_label_ids"] = []string{"INBOX"}
 		}
 		return models.ComposioMailRescue, args, true
 	case models.WarmupActionDelete:

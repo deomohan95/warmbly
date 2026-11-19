@@ -677,7 +677,7 @@ function PickProvider({
                   vendor: "composio",
                   icon: <ProviderLogo id="composio" size="md" framed={false} />,
                   title: "Composio",
-                  sub: "Use connected Gmail and Outlook accounts as warmup partners.",
+                  sub: "Use connected Gmail accounts as warmup partners.",
               }]
             : []),
         ...(vendorsOff

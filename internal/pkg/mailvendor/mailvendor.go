@@ -290,7 +290,7 @@ var descriptors = []Descriptor{
 		Label:      "Composio",
 		Website:    "https://composio.dev",
 		KeyHelpURL: "https://app.composio.dev/settings",
-		Fields:     []Field{apiKeyField("Project settings in the Composio dashboard. Active Gmail and Outlook connections are listed.")},
+		Fields:     []Field{apiKeyField("Project settings in the Composio dashboard. Active Gmail connections are listed.")},
 		Verified:   true,
 	},
 }

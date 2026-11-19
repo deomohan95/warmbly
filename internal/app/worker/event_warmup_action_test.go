@@ -34,6 +34,10 @@ func (c *composioWorkerClientStub) SearchWarmup(context.Context, uuid.UUID, map[
 	return nil, errors.New("unexpected search")
 }
 
+func (c *composioWorkerClientStub) MatchWarmup(context.Context, uuid.UUID, map[string]any) (string, error) {
+	return "", errors.New("unexpected match")
+}
+
 func (c *composioWorkerClientStub) Act(_ context.Context, _ uuid.UUID, operation models.ComposioMailOperation, arguments map[string]any) (*models.ComposioMailResponse, error) {
 	c.calls = append(c.calls, composioWorkerCall{operation: operation, arguments: arguments})
 	return &models.ComposioMailResponse{Data: json.RawMessage(`{}`)}, c.err

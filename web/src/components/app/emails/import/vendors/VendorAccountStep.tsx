@@ -516,7 +516,7 @@ function VendorKeyForm({
 
             {vendor.id === "composio" && (
                 <Banner tone="sky" title="Warmup partners only">
-                    Active Gmail and Outlook connections are imported at 5 warmup emails a day, ramping +1 a day to 10. They stay out of campaigns, direct mail and test sends.
+                    Active Gmail connections are imported at 5 warmup emails a day, ramping +1 a day to 10. They stay out of campaigns, direct mail and test sends.
                 </Banner>
             )}
 

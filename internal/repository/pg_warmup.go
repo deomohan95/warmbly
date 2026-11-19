@@ -73,6 +73,7 @@ type WarmupStatistic struct {
 
 // WarmupReplyCandidate describes a previously sent warmup message that can be replied to.
 type WarmupReplyCandidate struct {
+	InternalID        uuid.UUID
 	References        []string
 	ScenarioVersion   string
 	RenderingVersion  string

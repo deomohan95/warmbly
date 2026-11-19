@@ -335,6 +335,7 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 	shouldReply := directedReply
 	var subject, emailBody, conversationTheme, contentSource string
 	var conversationID *uuid.UUID
+	var parentID uuid.UUID
 	var conversationTurn int
 	var inReplyTo string
 	var references []string
@@ -354,6 +355,9 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		if account.Provider == string(models.InboxProviderGoogle) && candidate.ThreadID != nil {
 			threadID = *candidate.ThreadID
 		}
+		// Composio's broker binds replies to this verified receipt before it
+		// permits the Gmail thread action.
+		parentID = candidate.InternalID
 	}
 
 	// STEP 7: Draw content neither mailbox has seen recently; only a database failure retries.
@@ -445,6 +449,7 @@ func (s *tasksService) HandleEmailTask(task *proto.ProcessTask) *errx.Error {
 		InReplyTo:      inReplyTo,
 		References:     references,
 		ThreadID:       threadID,
+		ParentID:       parentID,
 		MessageID:      messageID,
 		IsWarmup:       true,
 		Tracking:       content.tracking, // campaign copy keeps its campaign's tracking

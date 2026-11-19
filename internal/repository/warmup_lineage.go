@@ -66,8 +66,8 @@ func (r *taskRepository) RecordVerifiedWarmupParent(ctx context.Context, parent,
                     AND original.lineage_version=1 AND wt.recipient_account_id=$2 AND wt.sender_account_id=wr.sender_account_id
                     AND sent.status='completed' AND sent.email_account_id=wt.sender_account_id
                     AND wt.expires_at>NOW() AND wt.consumed_at IS NULL AND wt.sent_retired_at IS NULL
-                    AND lower(sender.email)=lower($6) AND wt.sent_message_id<>''
-                    AND (btrim(wt.sent_message_id,'<>')=btrim(wr.message_id,'<>') OR wt.token=$5))`,
+                    AND lower(sender.email)=lower($6)
+                    AND ((wt.sent_message_id<>'' AND btrim(wt.sent_message_id,'<>')=btrim(wr.message_id,'<>')) OR wt.token=$5))`,
 		parent, recipient, internalID, threadID, proof.Token, strings.TrimSpace(proof.SenderAddress))
 	if err != nil {
 		return err
@@ -160,7 +160,7 @@ const warmupAnswerableSQL = `ea.status='active' AND ea.warmup IS NOT NULL AND ea
         AND original.lineage_version=1 AND original.subject<>'' AND (wt.conversation_id IS NOT NULL OR wt.content_source='campaign')
         AND wt.expires_at>NOW() AND wt.sent_retired_at IS NULL
         AND wt.conversation_turn+1<original.max_turns AND wr.message_id<>''
-        AND wt.sent_message_id<>'' AND wr.sender_account_id=wt.sender_account_id
+        AND wr.sender_account_id=wt.sender_account_id
         AND NOT EXISTS(SELECT 1 FROM warmup_tasks prior WHERE prior.parent_task_id=wt.task_id)`
 
 // WarmupReplyShareRepository holds a mailbox's warmup replies to its configured share of its sends.
@@ -290,7 +290,7 @@ func (r *taskRepository) BindClaimedWarmupReply(ctx context.Context, task, recip
 
 func (r *taskRepository) ExactWarmupParent(ctx context.Context, successor uuid.UUID) (*WarmupReplyCandidate, error) {
 	c := &WarmupReplyCandidate{}
-	err := r.db.QueryRow(ctx, `SELECT wr.message_id, original.subject, wr.provider_thread_id,
+	err := r.db.QueryRow(ctx, `SELECT wr.internal_id, wr.message_id, original.subject, wr.provider_thread_id,
         COALESCE(wt.conversation_theme,''),COALESCE(wt.content_source,''),wt.conversation_id,wt.conversation_turn,
         COALESCE(original.reference_ids,'{}'::text[]),original.scenario_version,original.rendering_version,original.max_turns
         FROM warmup_tasks reply JOIN tasks t ON t.id=reply.task_id
@@ -301,7 +301,7 @@ func (r *taskRepository) ExactWarmupParent(ctx context.Context, successor uuid.U
         AND wr.created_at>NOW()-INTERVAL '7 days' AND original.lineage_version=1
         AND wt.expires_at>NOW() AND wt.sent_retired_at IS NULL
         AND wt.conversation_turn+1<original.max_turns
-        AND wt.sent_message_id<>'' AND wr.sender_account_id=wt.sender_account_id`, successor).Scan(&c.MessageID, &c.Subject, &c.ThreadID, &c.ConversationTheme, &c.ContentSource, &c.ConversationID, &c.ConversationTurn, &c.References, &c.ScenarioVersion, &c.RenderingVersion, &c.MaxTurns)
+		AND wr.sender_account_id=wt.sender_account_id`, successor).Scan(&c.InternalID, &c.MessageID, &c.Subject, &c.ThreadID, &c.ConversationTheme, &c.ContentSource, &c.ConversationID, &c.ConversationTurn, &c.References, &c.ScenarioVersion, &c.RenderingVersion, &c.MaxTurns)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
+	"github.com/warmbly/warmbly/internal/api/middleware"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 )
@@ -28,7 +29,18 @@ func (h *Handler) InternalComposioMailAction(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "valid mailbox id required"})
 		return
 	}
-	if !h.nodeMailbox(c, "composio.mail", http.StatusNotFound, uuid.Nil, mailboxID) {
+	nodeID, authenticated := middleware.AuthenticatedNodeID(c)
+	if !authenticated || h.NodeScope == nil {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "worker credential required"})
+		return
+	}
+	allowed, scopeErr := h.NodeScope.WorkerMailbox(c.Request.Context(), nodeID, uuid.Nil, mailboxID)
+	if scopeErr != nil {
+		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "node assignment could not be checked"})
+		return
+	}
+	if !allowed {
+		c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "not found"})
 		return
 	}
 	if h.ComposioMail == nil {

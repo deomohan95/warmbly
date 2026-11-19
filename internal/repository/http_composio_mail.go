@@ -25,8 +25,8 @@ var ErrComposioBrokerResponseTooLarge = errors.New("composio mail broker respons
 type ComposioMailClient interface {
 	Send(context.Context, uuid.UUID, bool, map[string]any) (*models.ComposioMailResponse, error)
 	SearchWarmup(context.Context, uuid.UUID, map[string]any) (*models.ComposioMailResponse, error)
+	MatchWarmup(context.Context, uuid.UUID, map[string]any) (string, error)
 	Act(context.Context, uuid.UUID, models.ComposioMailOperation, map[string]any) (*models.ComposioMailResponse, error)
-	VerifyRemoval(context.Context, uuid.UUID, map[string]any) (bool, error)
 }
 
 // ComposioMailRefused is a bounded error returned by the control plane.
@@ -72,6 +72,14 @@ func (c *httpComposioMailClient) SearchWarmup(ctx context.Context, mailboxID uui
 	return c.execute(ctx, mailboxID, models.ComposioMailRequest{Operation: models.ComposioMailSearchWarmup, Arguments: arguments})
 }
 
+func (c *httpComposioMailClient) MatchWarmup(ctx context.Context, mailboxID uuid.UUID, arguments map[string]any) (string, error) {
+	response, err := c.execute(ctx, mailboxID, models.ComposioMailRequest{Operation: models.ComposioMailMatchWarmup, Arguments: arguments})
+	if err != nil || response == nil {
+		return "", err
+	}
+	return response.Token, nil
+}
+
 func (c *httpComposioMailClient) Act(ctx context.Context, mailboxID uuid.UUID, operation models.ComposioMailOperation, arguments map[string]any) (*models.ComposioMailResponse, error) {
 	switch operation {
 	case models.ComposioMailMarkRead, models.ComposioMailStar, models.ComposioMailImportant, models.ComposioMailRescue, models.ComposioMailDelete:
@@ -79,15 +87,6 @@ func (c *httpComposioMailClient) Act(ctx context.Context, mailboxID uuid.UUID, o
 	default:
 		return nil, errors.New("composio_mail.http: unsupported action")
 	}
-}
-
-func (c *httpComposioMailClient) VerifyRemoval(ctx context.Context, mailboxID uuid.UUID, arguments map[string]any) (bool, error) {
-	_, err := c.execute(ctx, mailboxID, models.ComposioMailRequest{Operation: models.ComposioMailVerifyRemoval, Arguments: arguments})
-	var refused *ComposioMailRefused
-	if errors.As(err, &refused) && refused.Status == http.StatusNotFound {
-		return true, nil
-	}
-	return false, err
 }
 
 func (c *httpComposioMailClient) execute(ctx context.Context, mailboxID uuid.UUID, in models.ComposioMailRequest) (*models.ComposioMailResponse, error) {

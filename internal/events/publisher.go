@@ -70,6 +70,7 @@ type SendEmailParams struct {
 	References     []string
 	DispatchNonce  string
 	ThreadID       string
+	ParentID       uuid.UUID
 	Subject        string
 	MessageID      string
 	BodyPlain      string
@@ -174,6 +175,7 @@ func (p *publisher) PublishSendEmail(ctx context.Context, workerID uuid.UUID, pa
 	var parent *models.EmailParent
 	if params.ThreadID != "" || params.InReplyTo != "" {
 		parent = &models.EmailParent{
+			ID:        params.ParentID,
 			ThreadID:  params.ThreadID,
 			MessageID: strings.Trim(params.InReplyTo, "<>"),
 		}

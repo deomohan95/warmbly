@@ -2,7 +2,6 @@ package wmail
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,8 +25,8 @@ type composioClientStub struct {
 	calls    []composioCall
 	response *models.ComposioMailResponse
 	err      error
-	removed  bool
 	searches []map[string]any
+	match    func(map[string]any) string
 }
 
 func (c *composioClientStub) Send(_ context.Context, _ uuid.UUID, reply bool, arguments map[string]any) (*models.ComposioMailResponse, error) {
@@ -40,13 +39,19 @@ func (c *composioClientStub) SearchWarmup(_ context.Context, _ uuid.UUID, argume
 	return c.response, c.err
 }
 
+func (c *composioClientStub) MatchWarmup(_ context.Context, _ uuid.UUID, arguments map[string]any) (string, error) {
+	if c.err != nil {
+		return "", c.err
+	}
+	if c.match != nil {
+		return c.match(arguments), nil
+	}
+	return "", nil
+}
+
 func (c *composioClientStub) Act(_ context.Context, _ uuid.UUID, operation models.ComposioMailOperation, arguments map[string]any) (*models.ComposioMailResponse, error) {
 	c.calls = append(c.calls, composioCall{operation: operation, arguments: arguments})
 	return c.response, c.err
-}
-
-func (c *composioClientStub) VerifyRemoval(context.Context, uuid.UUID, map[string]any) (bool, error) {
-	return c.removed, c.err
 }
 
 func TestComposioWarmupSendThreadsAndNormalizesResults(t *testing.T) {
@@ -57,7 +62,6 @@ func TestComposioWarmupSendThreadsAndNormalizesResults(t *testing.T) {
 		wantThread     string
 	}{
 		{"gmail", "gmail", `{"id":"gmail-1","threadId":"thread-1","rfc_message_id":"<stamped@gmail.test>"}`, "gmail-1", "thread-1"},
-		{"outlook", "outlook", `{"id":"graph-1","conversationId":"conversation-1","internetMessageId":"<stamped@outlook.test>"}`, "graph-1", "conversation-1"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,7 +71,7 @@ func TestComposioWarmupSendThreadsAndNormalizesResults(t *testing.T) {
 			req := &SendRequest{
 				To: []string{"recipient@example.test"}, MessageID: "<minted@example.test>", Subject: "hello",
 				BodyPlain: "body", InReplyTo: "<parent@example.test>", References: "<root@example.test> <parent@example.test>",
-				Parent:   &models.EmailParent{MessageID: "parent@example.test", ThreadID: "provider-thread"},
+				Parent:   &models.EmailParent{ID: uuid.New(), MessageID: "parent@example.test", ThreadID: "provider-thread"},
 				IsWarmup: true, WarmupToken: "warm-token",
 			}
 			got := mail.Send(t.Context(), req)
@@ -128,19 +132,26 @@ func TestComposioSendMapsBrokerRefusals(t *testing.T) {
 
 func TestComposioWarmupPollNormalizesAndDurablyAdmitsRecentMessages(t *testing.T) {
 	token := uuid.NewString()
-	body := base64.RawURLEncoding.EncodeToString([]byte("hello from the pool"))
 	client := &composioClientStub{response: &models.ComposioMailResponse{Data: json.RawMessage(`{
 		"messages":[
-			{"id":"gmail-1","threadId":"thread-1","labelIds":["SPAM","UNREAD"],"snippet":"hello","internalDate":"1763500000000","payload":{"headers":[
+			{"messageId":"gmail-1","threadId":"thread-1","labelIds":["SPAM","UNREAD"],"messageTimestamp":"2025-11-18T22:26:40Z","payload":{"headers":[
 				{"name":"Message-ID","value":"<warm-1@example.test>"},
 				{"name":"From","value":"Partner <partner@example.test>"},
 				{"name":"To","value":"seed@example.test"},
-				{"name":"Subject","value":"A quick question"},
-				{"name":"X-Warmbly-Token","value":"` + token + `"}
-			],"body":{"data":"` + body + `"}}},
-			{"id":"ordinary","payload":{"headers":[{"name":"From","value":"news@example.test"}]}}
+				{"name":"Subject","value":"A quick question"}
+			]}},
+			{"messageId":"ordinary","threadId":"ordinary-thread","labelIds":["INBOX"],"payload":{"headers":[
+				{"name":"Message-ID","value":"<ordinary@example.test>"},
+				{"name":"From","value":"news@example.test"},
+				{"name":"Subject","value":"Private account mail"}
+			]}}
 		]
-	}`)}}
+	}`)}, match: func(arguments map[string]any) string {
+		if arguments["sender"] == "partner@example.test" {
+			return token
+		}
+		return ""
+	}}
 	messages := &durableTestMap{recoveryMessageMap: recoveryMessageMap{data: map[string]repository.EmailMessageData{}}, pending: map[string]*repository.PendingArrival{}}
 	storage := &retainedArrivalStore{body: map[string][]byte{}}
 	mail := &WMail{
@@ -161,7 +172,7 @@ func TestComposioWarmupPollNormalizesAndDurablyAdmitsRecentMessages(t *testing.T
 		t.Fatal("Composio arrival was not marked warmup-only")
 	}
 	got := messages.pending["gmail-1"].Arrival.Message
-	if got.MessageID != "<warm-1@example.test>" || got.ThreadID != "thread-1" || got.Folder != models.FolderSpam || got.Subject != "A quick question" || got.BodyText != "hello from the pool" {
+	if got.MessageID != "<warm-1@example.test>" || got.ThreadID != "thread-1" || got.Folder != models.FolderSpam || got.Subject != "A quick question" || got.BodyText != "" {
 		t.Fatalf("message = %+v", got)
 	}
 	if models.SeenFromFlags(got.Flags) || !strings.Contains(strings.Join(got.Flags, " "), token) {
@@ -172,25 +183,6 @@ func TestComposioWarmupPollNormalizesAndDurablyAdmitsRecentMessages(t *testing.T
 	// second durable arrival.
 	if err := mail.PollComposioWarmup(t.Context(), time.Unix(1763499800, 0)); err != nil || len(messages.pending) != 1 {
 		t.Fatalf("repeat poll err=%v pending=%d", err, len(messages.pending))
-	}
-}
-
-func TestComposioOutlookPollUsesProviderMessageIDAsReplyHandle(t *testing.T) {
-	client := &composioClientStub{response: &models.ComposioMailResponse{Data: json.RawMessage(`{"value":[{
-		"id":"graph-1","internetMessageId":"<warm-2@example.test>","conversationId":"conversation-1",
-		"subject":"Hello","body":{"contentType":"text","content":"body"},"bodyPreview":"body",
-		"from":{"emailAddress":{"address":"partner@example.test"}},"toRecipients":[{"emailAddress":{"address":"seed@outlook.test"}}],
-		"receivedDateTime":"2026-11-19T00:00:00Z","isRead":false,"parentFolderId":"junkemail"
-	}]}`)}}
-	messages := &durableTestMap{recoveryMessageMap: recoveryMessageMap{data: map[string]repository.EmailMessageData{}}, pending: map[string]*repository.PendingArrival{}}
-	mail := &WMail{ID: uuid.New(), UserID: uuid.New(), EmailType: models.InboxProviderOutlook, ComposioData: &ComposioData{Client: client},
-		EmailMessageMapRepository: messages, Storage: &retainedArrivalStore{body: map[string][]byte{}}, onEvent: func(models.JobEventType, any) error { return nil }}
-	if err := mail.PollComposioWarmup(t.Context(), time.Now().Add(-time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	got := messages.pending["graph-1"].Arrival.Message
-	if got.ThreadID != "graph-1" || got.Folder != models.FolderSpam || got.MessageID != "<warm-2@example.test>" {
-		t.Fatalf("message = %+v", got)
 	}
 }
 

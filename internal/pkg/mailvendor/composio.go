@@ -12,10 +12,9 @@ import (
 )
 
 const (
-	composioBaseURL        = "https://backend.composio.dev/api/v3.1"
-	composioPageSize       = 100
-	composioGmailProfile   = "GMAIL_GET_PROFILE"
-	composioOutlookProfile = "OUTLOOK_GET_PROFILE"
+	composioBaseURL      = "https://backend.composio.dev/api/v3.1"
+	composioPageSize     = 100
+	composioGmailProfile = "GMAIL_GET_PROFILE"
 )
 
 type composio struct {
@@ -47,6 +46,7 @@ type composioAccount struct {
 
 func (c *composio) List(ctx context.Context) ([]Mailbox, error) {
 	var out []Mailbox
+	var profileErr error
 	cursor := ""
 	seenCursors := map[string]bool{}
 	for page := 0; page < maxPages; page++ {
@@ -56,7 +56,6 @@ func (c *composio) List(ctx context.Context) ([]Mailbox, error) {
 			"account_type": {"ALL"},
 		}
 		q.Add("toolkit_slugs", "gmail")
-		q.Add("toolkit_slugs", "outlook")
 		if cursor != "" {
 			q.Set("cursor", cursor)
 		}
@@ -77,7 +76,8 @@ func (c *composio) List(ctx context.Context) ([]Mailbox, error) {
 			}
 			mailbox, err := c.profile(ctx, account, provider, action)
 			if err != nil {
-				return nil, err
+				profileErr = err
+				continue
 			}
 			out = append(out, mailbox)
 			if len(out) >= MaxMailboxes {
@@ -93,6 +93,9 @@ func (c *composio) List(ctx context.Context) ([]Mailbox, error) {
 		}
 		seenCursors[cursor] = true
 	}
+	if len(out) == 0 && profileErr != nil {
+		return nil, profileErr
+	}
 	return out, nil
 }
 
@@ -103,8 +106,6 @@ func composioProvider(account composioAccount) (provider, profileAction string) 
 	switch strings.ToLower(account.Toolkit.Slug) {
 	case "gmail":
 		return ProviderGoogle, composioGmailProfile
-	case "outlook":
-		return ProviderMicrosoft, composioOutlookProfile
 	default:
 		return "", ""
 	}

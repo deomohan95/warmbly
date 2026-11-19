@@ -2165,7 +2165,9 @@ func syncCampaignSendersTx(ctx context.Context, tx pgx.Tx, campaignID uuid.UUID,
 	}
 	var ownedCount, sendableCount int
 	if err := tx.QueryRow(ctx,
-		`SELECT COUNT(*), COUNT(*) FILTER (WHERE campaign_limit > 0) FROM email_accounts WHERE `+ownerCol+` = $1 AND id = ANY($2)`,
+		`SELECT COUNT(*), COUNT(*) FILTER (WHERE campaign_limit > 0 AND NOT EXISTS (
+			SELECT 1 FROM mailbox_vendor_connections vc WHERE vc.id=email_accounts.vendor_connection_id AND vc.vendor='composio'
+		)) FROM email_accounts WHERE `+ownerCol+` = $1 AND id = ANY($2)`,
 		ownerVal, accountIDs,
 	).Scan(&ownedCount, &sendableCount); err != nil {
 		db.CaptureError(err, "campaign_senders ownership", []any{ownerVal}, "queryrow")

@@ -7,15 +7,15 @@ import "encoding/json"
 type ComposioMailOperation string
 
 const (
-	ComposioMailSend          ComposioMailOperation = "send"
-	ComposioMailReply         ComposioMailOperation = "reply"
-	ComposioMailSearchWarmup  ComposioMailOperation = "search_warmup"
-	ComposioMailMarkRead      ComposioMailOperation = "mark_read"
-	ComposioMailStar          ComposioMailOperation = "star"
-	ComposioMailImportant     ComposioMailOperation = "important"
-	ComposioMailRescue        ComposioMailOperation = "rescue"
-	ComposioMailDelete        ComposioMailOperation = "delete"
-	ComposioMailVerifyRemoval ComposioMailOperation = "verify_removal"
+	ComposioMailSend         ComposioMailOperation = "send"
+	ComposioMailReply        ComposioMailOperation = "reply"
+	ComposioMailSearchWarmup ComposioMailOperation = "search_warmup"
+	ComposioMailMatchWarmup  ComposioMailOperation = "match_warmup"
+	ComposioMailMarkRead     ComposioMailOperation = "mark_read"
+	ComposioMailStar         ComposioMailOperation = "star"
+	ComposioMailImportant    ComposioMailOperation = "important"
+	ComposioMailRescue       ComposioMailOperation = "rescue"
+	ComposioMailDelete       ComposioMailOperation = "delete"
 )
 
 // ComposioMailRequest is the worker-to-control-plane wire request. Arguments
@@ -28,5 +28,6 @@ type ComposioMailRequest struct {
 // ComposioMailResponse carries the bounded data object returned by the fixed
 // provider tool. Provider normalization is performed by the worker adapter.
 type ComposioMailResponse struct {
-	Data json.RawMessage `json:"data,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty"`
+	Token string          `json:"token,omitempty"`
 }

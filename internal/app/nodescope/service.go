@@ -158,6 +158,17 @@ func (s *Service) Mailbox(ctx context.Context, node, user, mailbox uuid.UUID) (b
 	})
 }
 
+// WorkerMailbox is the strict form used by credential-bearing mail brokers:
+// only an enrolled worker may act, and it must hold this mailbox. Consumers
+// and shared fleet-token callers are deliberately not exempt.
+func (s *Service) WorkerMailbox(ctx context.Context, node, user, mailbox uuid.UUID) (bool, error) {
+	role, found, err := s.repo.NodeRole(ctx, node)
+	if err != nil || !found || role != models.NodeRoleWorker {
+		return false, err
+	}
+	return s.Mailbox(ctx, node, user, mailbox)
+}
+
 // Organization reports whether node runs a mailbox of org, or was granted it for unassigned work.
 func (s *Service) Organization(ctx context.Context, node, org uuid.UUID) (bool, error) {
 	return s.check(ctx, node, func(sc *scope) bool {

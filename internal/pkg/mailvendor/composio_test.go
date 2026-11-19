@@ -47,9 +47,6 @@ func TestComposioListPagesActiveMailAccountsAndUsesHeaderAuth(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/tools/execute/GMAIL_GET_PROFILE":
 			assertComposioProfileRequest(t, r, "ca-gmail")
 			writeJSON(w, http.StatusOK, `{"data":{"emailAddress":"alice@gmail.com"},"error":null,"successful":true}`)
-		case r.Method == http.MethodPost && r.URL.Path == "/tools/execute/OUTLOOK_GET_PROFILE":
-			assertComposioProfileRequest(t, r, "ca-outlook")
-			writeJSON(w, http.StatusOK, `{"data":{"mail":"morgan@contoso.com","userPrincipalName":"morgan@contoso.com","displayName":"Morgan Lee"},"error":null,"successful":true}`)
 		default:
 			http.Error(w, "unexpected request", http.StatusNotFound)
 		}
@@ -60,17 +57,14 @@ func TestComposioListPagesActiveMailAccountsAndUsesHeaderAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	want := []Mailbox{
-		{ID: "ca-gmail", Email: "alice@gmail.com", Domain: "gmail.com", Provider: ProviderGoogle, Status: "ACTIVE"},
-		{ID: "ca-outlook", Email: "morgan@contoso.com", FirstName: "Morgan", LastName: "Lee", Domain: "contoso.com", Provider: ProviderMicrosoft, Status: "ACTIVE"},
-	}
+	want := []Mailbox{{ID: "ca-gmail", Email: "alice@gmail.com", Domain: "gmail.com", Provider: ProviderGoogle, Status: "ACTIVE"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("List() = %#v, want %#v", got, want)
 	}
 
 	requests := srv.requests()
-	if len(requests) != 4 {
-		t.Fatalf("requests = %d, want 4", len(requests))
+	if len(requests) != 3 {
+		t.Fatalf("requests = %d, want 3", len(requests))
 	}
 	for _, req := range requests {
 		if req.Header.Get("X-Api-Key") != testKey {

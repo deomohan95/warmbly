@@ -30,11 +30,17 @@ type Executor interface {
 	Execute(context.Context, string, string, string, map[string]any) (json.RawMessage, error)
 }
 
+type WarmupAccess interface {
+	MatchArrival(context.Context, uuid.UUID, string, string, string) (uuid.UUID, bool, error)
+	CanAct(context.Context, uuid.UUID, uuid.UUID, string) (bool, error)
+}
+
 type Deps struct {
 	Mailboxes   Mailboxes
 	Connections Connections
 	Cipher      cipher.CipherService
 	Executor    Executor
+	Warmup      WarmupAccess
 }
 
 type Service struct {
@@ -42,21 +48,19 @@ type Service struct {
 	connections Connections
 	cipher      cipher.CipherService
 	executor    Executor
+	warmup      WarmupAccess
 }
 
 func New(d Deps) *Service {
 	if d.Executor == nil {
 		d.Executor = newHTTPExecutor(composioAPIBaseURL, nil)
 	}
-	return &Service{mailboxes: d.Mailboxes, connections: d.Connections, cipher: d.Cipher, executor: d.Executor}
+	return &Service{mailboxes: d.Mailboxes, connections: d.Connections, cipher: d.Cipher, executor: d.Executor, warmup: d.Warmup}
 }
 
 func (s *Service) Execute(ctx context.Context, mailboxID uuid.UUID, in models.ComposioMailRequest) (*models.ComposioMailResponse, *errx.Error) {
-	if s == nil || s.mailboxes == nil || s.connections == nil || s.cipher == nil || s.executor == nil {
+	if s == nil || s.mailboxes == nil || s.connections == nil || s.cipher == nil || s.executor == nil || s.warmup == nil {
 		return nil, errx.InternalError()
-	}
-	if forbiddenArgument(in.Arguments) {
-		return nil, invalidRequest("Credentials cannot be supplied to this endpoint.")
 	}
 	rawArguments, err := json.Marshal(in.Arguments)
 	if err != nil || len(rawArguments) > maxArgumentsBytes {
@@ -72,6 +76,23 @@ func (s *Service) Execute(ctx context.Context, mailboxID uuid.UUID, in models.Co
 	}
 	if !mailbox.WarmupOnly() || mailbox.OrganizationID == nil || mailbox.VendorConnectionID == nil || strings.TrimSpace(mailbox.VendorMailboxID) == "" {
 		return nil, invalidRequest("Mailbox is not a Composio warmup mailbox.")
+	}
+	if mailbox.Provider != string(models.InboxProviderGoogle) {
+		return nil, invalidRequest("Only Gmail Composio mailboxes are supported.")
+	}
+	arguments, xerr := s.gmailArguments(ctx, mailboxID, in)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if in.Operation == models.ComposioMailMatchWarmup {
+		token, ok, err := s.warmup.MatchArrival(ctx, mailboxID, stringValue(arguments["sender"]), stringValue(arguments["message_id"]), stringValue(arguments["subject"]))
+		if err != nil {
+			return nil, errx.InternalError()
+		}
+		if !ok {
+			return &models.ComposioMailResponse{}, nil
+		}
+		return &models.ComposioMailResponse{Token: token.String()}, nil
 	}
 	action, ok := actionFor(mailbox.Provider, in.Operation)
 	if !ok {
@@ -92,11 +113,96 @@ func (s *Service) Execute(ctx context.Context, mailboxID uuid.UUID, in models.Co
 	if err != nil {
 		return nil, errx.InternalError()
 	}
-	data, err := s.executor.Execute(ctx, key, mailbox.VendorMailboxID, action, in.Arguments)
+	data, err := s.executor.Execute(ctx, key, mailbox.VendorMailboxID, action, arguments)
 	if err != nil {
 		return nil, providerError(err)
 	}
 	return &models.ComposioMailResponse{Data: data}, nil
+}
+
+var gmailArgumentKeys = map[models.ComposioMailOperation]map[string]bool{
+	models.ComposioMailSend:         keys("recipient_email", "extra_recipients", "cc", "bcc", "body", "subject", "is_html", "include_signature", "user_id"),
+	models.ComposioMailReply:        keys("recipient_email", "extra_recipients", "cc", "bcc", "message_body", "thread_id", "is_html", "include_signature", "user_id", "internal_id"),
+	models.ComposioMailSearchWarmup: keys("query", "max_results", "include_payload", "include_spam_trash", "verbose", "page_token", "user_id"),
+	models.ComposioMailMatchWarmup:  keys("sender", "message_id", "subject"),
+	models.ComposioMailMarkRead:     keys("message_id", "remove_label_ids", "user_id", "internal_id"),
+	models.ComposioMailStar:         keys("message_id", "add_label_ids", "user_id", "internal_id"),
+	models.ComposioMailImportant:    keys("message_id", "add_label_ids", "user_id", "internal_id"),
+	models.ComposioMailRescue:       keys("message_id", "add_label_ids", "remove_label_ids", "user_id", "internal_id"),
+	models.ComposioMailDelete:       keys("message_id", "user_id", "internal_id"),
+}
+
+func keys(values ...string) map[string]bool {
+	out := make(map[string]bool, len(values))
+	for _, value := range values {
+		out[value] = true
+	}
+	return out
+}
+
+func (s *Service) gmailArguments(ctx context.Context, mailbox uuid.UUID, in models.ComposioMailRequest) (map[string]any, *errx.Error) {
+	allowed, ok := gmailArgumentKeys[in.Operation]
+	if !ok {
+		return nil, invalidRequest("Mail operation is not supported.")
+	}
+	out := make(map[string]any, len(in.Arguments))
+	for key, value := range in.Arguments {
+		if !allowed[key] || !safeArgument(value) {
+			return nil, invalidRequest("Mail action arguments are invalid.")
+		}
+		out[key] = value
+	}
+	if in.Operation != models.ComposioMailMatchWarmup {
+		out["user_id"] = "me"
+	}
+	if in.Operation == models.ComposioMailReply || in.Operation == models.ComposioMailMarkRead || in.Operation == models.ComposioMailStar ||
+		in.Operation == models.ComposioMailImportant || in.Operation == models.ComposioMailRescue || in.Operation == models.ComposioMailDelete {
+		internalID, err := uuid.Parse(stringValue(out["internal_id"]))
+		handle := stringValue(out["message_id"])
+		if in.Operation == models.ComposioMailReply {
+			handle = stringValue(out["thread_id"])
+		}
+		if err != nil || handle == "" {
+			return nil, invalidRequest("Verified warmup message context is required.")
+		}
+		permitted, err := s.warmup.CanAct(ctx, mailbox, internalID, handle)
+		if err != nil {
+			return nil, errx.InternalError()
+		}
+		if !permitted {
+			return nil, errx.ErrNotFound
+		}
+		delete(out, "internal_id")
+	}
+	return out, nil
+}
+
+func safeArgument(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return len(value) <= maxArgumentsBytes
+	case bool, float64, int, nil:
+		return true
+	case []string:
+		return len(value) <= 50
+	case []any:
+		if len(value) > 50 {
+			return false
+		}
+		for _, item := range value {
+			if text, ok := item.(string); !ok || len(text) > 1024 {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func stringValue(value any) string {
+	text, _ := value.(string)
+	return strings.TrimSpace(text)
 }
 
 func (s *Service) openKey(ctx context.Context, connection *models.VendorConnection) (string, error) {
@@ -130,7 +236,7 @@ func providerError(err error) *errx.Error {
 	}
 	switch p.Status {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return errx.NewWithIdentifier(errx.BadRequest, "composio_key_invalid", "The Composio connection needs a valid API key.")
+		return errx.NewWithIdentifier(errx.Unauthorized, "composio_key_invalid", "The Composio connection needs a valid API key.")
 	case http.StatusTooManyRequests:
 		xerr := errx.NewWithIdentifier(errx.TooManyRequests, "composio_rate_limited", "Composio is rate limiting mail actions.")
 		xerr.RetryAfter = p.RetryAfter
@@ -143,16 +249,10 @@ func providerError(err error) *errx.Error {
 }
 
 func actionFor(provider string, operation models.ComposioMailOperation) (string, bool) {
-	var actions map[models.ComposioMailOperation]string
-	switch provider {
-	case string(models.InboxProviderGoogle):
-		actions = gmailActions
-	case string(models.InboxProviderOutlook):
-		actions = outlookActions
-	default:
+	if provider != string(models.InboxProviderGoogle) {
 		return "", false
 	}
-	action, ok := actions[operation]
+	action, ok := gmailActions[operation]
 	return action, ok
 }
 
@@ -161,32 +261,4 @@ var gmailActions = map[models.ComposioMailOperation]string{
 	models.ComposioMailSearchWarmup: "GMAIL_FETCH_EMAILS", models.ComposioMailMarkRead: "GMAIL_ADD_LABEL_TO_EMAIL",
 	models.ComposioMailStar: "GMAIL_ADD_LABEL_TO_EMAIL", models.ComposioMailImportant: "GMAIL_ADD_LABEL_TO_EMAIL",
 	models.ComposioMailRescue: "GMAIL_ADD_LABEL_TO_EMAIL", models.ComposioMailDelete: "GMAIL_DELETE_MESSAGE",
-	models.ComposioMailVerifyRemoval: "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
-}
-
-var outlookActions = map[models.ComposioMailOperation]string{
-	models.ComposioMailSend: "OUTLOOK_SEND_EMAIL", models.ComposioMailReply: "OUTLOOK_REPLY_EMAIL",
-	models.ComposioMailSearchWarmup: "OUTLOOK_SEARCH_MESSAGES", models.ComposioMailMarkRead: "OUTLOOK_UPDATE_EMAIL",
-	models.ComposioMailStar: "OUTLOOK_UPDATE_EMAIL", models.ComposioMailImportant: "OUTLOOK_UPDATE_EMAIL",
-	models.ComposioMailRescue: "OUTLOOK_MOVE_MESSAGE", models.ComposioMailDelete: "OUTLOOK_DELETE_MESSAGE",
-	models.ComposioMailVerifyRemoval: "OUTLOOK_GET_MESSAGE",
-}
-
-func forbiddenArgument(v any) bool {
-	switch value := v.(type) {
-	case map[string]any:
-		for key, child := range value {
-			normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "-", "_"), " ", "_"))
-			if normalized == "api_key" || normalized == "authorization" || normalized == "x_api_key" || forbiddenArgument(child) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range value {
-			if forbiddenArgument(child) {
-				return true
-			}
-		}
-	}
-	return false
 }

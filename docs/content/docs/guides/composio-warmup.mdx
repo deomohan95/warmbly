@@ -1,9 +1,9 @@
 ---
 title: Composio warmup partners
-description: "Import connected Gmail and Outlook accounts from one Composio project into a self-hosted warmup pool."
+description: "Import connected Gmail accounts from one Composio project into a self-hosted warmup pool."
 ---
 
-Composio lets a self-hosted workspace add many existing Gmail and Outlook connections through one project API key. Warmbly uses those mailboxes only as warmup partners; they cannot send campaigns, direct mail or campaign test messages.
+Composio lets a self-hosted workspace add many existing Gmail connections through one project API key. Warmbly uses those mailboxes only as warmup partners; they cannot send campaigns, direct mail or campaign test messages.
 
 ## Connect Composio
 
@@ -11,7 +11,7 @@ Composio lets a self-hosted workspace add many existing Gmail and Outlook connec
 
 <Step>
 
-In Composio, connect the Gmail and Outlook accounts you want to use and copy the project API key from **Settings**.
+In Composio, connect the Gmail accounts you want to use and copy the project API key from **Settings**.
 
 </Step>
 
@@ -29,7 +29,7 @@ Paste the API key. Warmbly verifies it before saving it encrypted; the key is ne
 
 <Step>
 
-Pick the active Gmail and Outlook connections to import. Existing or unsupported connections are reported without stopping the rest of the import.
+Pick the active Gmail connections to import. Existing or unsupported connections are reported without stopping the rest of the import.
 
 </Step>
 
@@ -38,7 +38,7 @@ Pick the active Gmail and Outlook connections to import. Existing or unsupported
 ## What happens after import
 
 - Each imported mailbox starts at `5` warmup emails a day, increases by `+1` a day, and stops at `10`.
-- Warmup sends, replies, recent-message checks, reads, stars or flags, spam rescue and filing go through the mailbox's own Gmail or Outlook connection in Composio.
+- Warmup sends, replies, recent-message checks, reads, stars, spam rescue and filing go through the mailbox's own Gmail connection in Composio.
 - Polling is limited to a recent overlapping window and does not spend the normal mailbox sync budget or import mailbox history.
 - Verified warmup traffic is handled by the normal warmup engine. Other recent mail is discarded from Warmbly's unibox.
 - Removing or repairing an account is done in Composio. Replace the saved project key in Warmbly if the key changes.

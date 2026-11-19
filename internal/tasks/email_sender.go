@@ -31,6 +31,7 @@ type EmailMessage struct {
 	// an existing thread when it is set on the outbound message; a matching
 	// Subject and In-Reply-To are not enough.
 	ThreadID       string
+	ParentID       uuid.UUID
 	IsWarmup       bool
 	Tracking       *models.TrackingInfo
 	WarmupToken    string
@@ -148,6 +149,7 @@ func (s *emailSender) Send(ctx context.Context, taskID uuid.UUID, msg EmailMessa
 		References:     msg.References,
 		DispatchNonce:  msg.DispatchNonce,
 		ThreadID:       msg.ThreadID,
+		ParentID:       msg.ParentID,
 		Subject:        msg.Subject,
 		MessageID:      msg.MessageID,
 		BodyPlain:      msg.BodyPlain,

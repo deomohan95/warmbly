@@ -239,7 +239,17 @@ func (r *vendorConnectionRepository) Create(ctx context.Context, c *models.Vendo
 		INSERT INTO mailbox_vendor_connections (id, organization_id, vendor, label, credentials, status, created_by, last_used_at)
 		VALUES ($1, $2, $3, $4, $5, 'active', $6, now())
 		RETURNING created_at`
-	if err := r.DB.QueryRow(ctx, query, c.ID, c.OrganizationID, c.Vendor, c.Label, c.Credentials, createdBy).Scan(&c.CreatedAt); err != nil {
+	if c.Vendor == "composio" {
+		query = `INSERT INTO mailbox_vendor_connections (id, organization_id, vendor, label, credentials, status, created_by, last_used_at)
+			VALUES ($1, $2, $3, $4, $5, 'active', $6, now())
+			ON CONFLICT (organization_id) WHERE vendor='composio' DO UPDATE SET
+				label=EXCLUDED.label, credentials=EXCLUDED.credentials, status='active', last_error='', updated_at=now()
+			RETURNING id, created_at`
+		if err := r.DB.QueryRow(ctx, query, c.ID, c.OrganizationID, c.Vendor, c.Label, c.Credentials, createdBy).Scan(&c.ID, &c.CreatedAt); err != nil {
+			db.CaptureError(err, query, nil, "queryrow")
+			return err
+		}
+	} else if err := r.DB.QueryRow(ctx, query, c.ID, c.OrganizationID, c.Vendor, c.Label, c.Credentials, createdBy).Scan(&c.CreatedAt); err != nil {
 		db.CaptureError(err, query, nil, "queryrow")
 		return err
 	}
@@ -282,7 +292,8 @@ func (r *vendorConnectionRepository) Get(ctx context.Context, orgID, id uuid.UUI
 }
 
 func (r *vendorConnectionRepository) Delete(ctx context.Context, orgID, id uuid.UUID) (bool, error) {
-	tag, err := r.DB.Exec(ctx, `DELETE FROM mailbox_vendor_connections WHERE organization_id = $1 AND id = $2`, orgID, id)
+	tag, err := r.DB.Exec(ctx, `DELETE FROM mailbox_vendor_connections c WHERE organization_id = $1 AND id = $2
+		AND NOT EXISTS (SELECT 1 FROM email_accounts ea WHERE ea.vendor_connection_id=c.id)`, orgID, id)
 	if err != nil {
 		db.CaptureError(err, "delete mailbox_vendor_connections", nil, "exec")
 		return false, err

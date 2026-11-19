@@ -2192,6 +2192,7 @@ func main() {
 		})
 		composioMailService = composiomail.New(composiomail.Deps{
 			Mailboxes: emailRepostory, Connections: vendorConnectionRepo, Cipher: cipherService,
+			Warmup: repository.NewComposioWarmupAccess(primaryDB.Pool),
 		})
 		// A client names its own vendor account on a connect link.
 		if connectLinkService != nil {

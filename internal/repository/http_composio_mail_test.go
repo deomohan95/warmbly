@@ -48,11 +48,10 @@ func TestHTTPComposioMailClientUsesOnlyBrokeredMailboxOperations(t *testing.T) {
 	if _, err = client.Act(t.Context(), mailbox, models.ComposioMailStar, map[string]any{"message_id": "m1"}); err != nil {
 		t.Fatal(err)
 	}
-	removed, err := client.VerifyRemoval(t.Context(), mailbox, map[string]any{"message_id": "m1"})
-	if err != nil || removed {
-		t.Fatalf("removed = %v, error = %v", removed, err)
+	if _, err = client.MatchWarmup(t.Context(), mailbox, map[string]any{"sender": "a@example.test", "subject": "hello"}); err != nil {
+		t.Fatal(err)
 	}
-	want := []models.ComposioMailOperation{models.ComposioMailSend, models.ComposioMailReply, models.ComposioMailSearchWarmup, models.ComposioMailStar, models.ComposioMailVerifyRemoval}
+	want := []models.ComposioMailOperation{models.ComposioMailSend, models.ComposioMailReply, models.ComposioMailSearchWarmup, models.ComposioMailStar, models.ComposioMailMatchWarmup}
 	if len(requests) != len(want) {
 		t.Fatalf("requests = %v", requests)
 	}
@@ -90,13 +89,4 @@ func TestHTTPComposioMailClientBoundsResponsesAndPreservesRetry(t *testing.T) {
 		}
 	})
 
-	t.Run("not found means removed only for verification", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) }))
-		defer srv.Close()
-		client, _ := NewHTTPComposioMailClient(srv.URL, "token")
-		removed, err := client.VerifyRemoval(t.Context(), uuid.New(), map[string]any{"message_id": "gone"})
-		if err != nil || !removed {
-			t.Fatalf("removed = %v, error = %v", removed, err)
-		}
-	})
 }

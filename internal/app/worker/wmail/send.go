@@ -44,7 +44,11 @@ func parentReference(req *SendRequest) *models.EmailMessageData {
 	if messageID == "" && threadID == "" {
 		return nil
 	}
-	return &models.EmailMessageData{MessageID: messageID, ThreadID: threadID}
+	parent := &models.EmailMessageData{MessageID: messageID, ThreadID: threadID}
+	if req.Parent != nil {
+		parent.ID = req.Parent.ID
+	}
+	return parent
 }
 
 // Attachment is a fully-resolved attachment ready to be MIME-encoded: the
