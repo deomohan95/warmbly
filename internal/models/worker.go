@@ -159,6 +159,13 @@ type AddWorkerEmailGraphData struct {
 	User string `json:"user,omitempty" avro:"user"`
 }
 
+// AddWorkerEmailComposioData identifies a Composio mailbox without carrying
+// its organization API key or the provider's OAuth grant.
+type AddWorkerEmailComposioData struct {
+	ConnectionID       uuid.UUID `json:"connection_id" avro:"connection_id"`
+	ConnectedAccountID string    `json:"connected_account_id" avro:"connected_account_id"`
+}
+
 type AddWorkerEmail struct {
 	TransportGeneration uuid.UUID `json:"transport_generation,omitempty" avro:"transport_generation"`
 	ID                  uuid.UUID `json:"id" avro:"id"`
@@ -178,6 +185,7 @@ type AddWorkerEmail struct {
 	Google     *AddWorkerEmailGoogleData   `json:"google" avro:"google"`
 	SmtpImap   *AddWorkerEmailSmtpImapData `json:"smtp_imap" avro:"smtp_imap"`
 	Graph      *AddWorkerEmailGraphData    `json:"graph" avro:"graph"`
+	Composio   *AddWorkerEmailComposioData `json:"composio,omitempty" avro:"composio"`
 	// Sync is the fair-use budget and resume state. Nil only from a publisher
 	// older than the sync policy; the worker then applies compiled defaults.
 	Sync *AddWorkerEmailSyncData `json:"sync" avro:"sync"`

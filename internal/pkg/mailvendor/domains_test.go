@@ -55,7 +55,14 @@ func TestDomainCapabilitiesAllVendors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := domainManager(t, c).DomainCapabilities()
+		dm, ok := c.(DomainManager)
+		if !ok {
+			if _, expected := want[d.ID]; expected {
+				t.Errorf("%s is missing DomainManager", d.ID)
+			}
+			continue
+		}
+		got := dm.DomainCapabilities()
 		if !reflect.DeepEqual(got, want[d.ID]) {
 			t.Errorf("%s: capabilities = %+v, want %+v", d.ID, got, want[d.ID])
 		}
@@ -71,7 +78,10 @@ func TestDomainCallsUnauthorizedAllVendors(t *testing.T) {
 		srv := newRecorder(t, func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, `{"message":"invalid api key `+testKey+`"}`)
 		})
-		dm := domainManager(t, newTestClient(t, d.ID, fieldsFor(d.ID), srv.URL, nil))
+		dm, ok := newTestClient(t, d.ID, fieldsFor(d.ID), srv.URL, nil).(DomainManager)
+		if !ok {
+			continue
+		}
 		runs := map[string]func() error{
 			"domains":    func() error { _, err := dm.Domains(context.Background()); return err },
 			"forwarding": func() error { return dm.SetForwarding(context.Background(), testDomainFor(d.ID), "https://acme.com") },
@@ -677,7 +687,10 @@ func TestScaledMailDomains(t *testing.T) {
 func TestDomainCallsRequireIdentity(t *testing.T) {
 	for _, d := range Descriptors() {
 		srv := newRecorder(t, func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, `{}`) })
-		dm := domainManager(t, newTestClient(t, d.ID, fieldsFor(d.ID), srv.URL, nil))
+		dm, ok := newTestClient(t, d.ID, fieldsFor(d.ID), srv.URL, nil).(DomainManager)
+		if !ok {
+			continue
+		}
 		err := dm.SetForwarding(context.Background(), Domain{}, "https://acme.com")
 		if !errors.Is(err, ErrInvalidConfig) {
 			t.Errorf("%s: SetForwarding on an empty domain: %v", d.ID, err)

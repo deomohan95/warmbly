@@ -71,6 +71,9 @@ type Email struct {
 	// VendorConnectionID and Vendor name the inbox vendor account a mailbox was imported from.
 	VendorConnectionID *uuid.UUID `json:"vendor_connection_id,omitempty"`
 	Vendor             string     `json:"vendor,omitempty"`
+	// VendorMailboxID is the opaque account id at the vendor. It is sent only
+	// to workers that use the vendor as their transport and is never public API.
+	VendorMailboxID string `json:"-"`
 	// AvatarURL is the mailbox's own profile photo, empty when its provider or vendor has none we can read.
 	AvatarURL string `json:"avatar_url"`
 
@@ -177,6 +180,12 @@ func (e *Email) ClockTimezone() string {
 
 func (e *Email) IsWarmingActive() bool {
 	return e.Warmup != nil && e.WarmupPausedAt == nil
+}
+
+// WarmupOnly reports a mailbox that can participate in warmup but must never
+// be used for campaigns or direct mail.
+func (e *Email) WarmupOnly() bool {
+	return e != nil && e.Vendor == "composio"
 }
 
 // ConsumerMailbox reports a free Gmail or Outlook.com account, which starts with
@@ -666,6 +675,19 @@ type NewOauthAccount struct {
 	GrantedScopes []string
 	// OAuthAppID is the workspace client that issued the grant; nil is this deployment's own.
 	OAuthAppID *uuid.UUID
+}
+
+// NewComposioAccount is a Gmail or Outlook mailbox whose OAuth grant stays in
+// Composio. Only opaque connection ids are stored in Warmbly.
+type NewComposioAccount struct {
+	OrganizationID     *uuid.UUID
+	Allowance          *MailboxAllowance
+	Provider           InboxProvider
+	Name               string
+	Email              string
+	MailHost           string
+	VendorConnectionID uuid.UUID
+	ConnectedAccountID string
 }
 
 // GoogleFullMailScope is the Google consent that lets a token sign in over IMAP.

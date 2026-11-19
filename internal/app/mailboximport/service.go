@@ -34,6 +34,7 @@ import (
 // EmailConnector is the mailbox service's connect and settings surface.
 type EmailConnector interface {
 	OnboardSMTPIMAP(ctx context.Context, userID string, orgID *uuid.UUID, data *models.NewSMTPIMAPAccount) (*models.Email, *errx.Error)
+	OnboardComposio(ctx context.Context, userID string, orgID *uuid.UUID, data *models.NewComposioAccount) (*models.Email, *errx.Error)
 	UpdateSMTPIMAPCredentials(ctx context.Context, orgID *uuid.UUID, accountID uuid.UUID, creds *models.SmtpImap) (*models.Email, *errx.Error)
 	Update(ctx context.Context, orgID, userID, emailAccountID string, udata *models.UpdateEmail) (*models.Email, *errx.Error)
 	SetWarmupLifecycle(ctx context.Context, orgID, emailAccountID, action string) (*models.Email, *errx.Error)
@@ -1129,7 +1130,7 @@ func (s *Service) CreateFromList(ctx context.Context, in ListInput) (*models.Mai
 		if ins.Status == models.ImportRowQueued {
 			p := payload{
 				Name: strings.TrimSpace(r.Name), NameGiven: strings.TrimSpace(r.Name) != "",
-				GrantID: r.GrantID, VendorConnectionID: r.VendorConnectionID, VendorMailboxID: r.VendorMailboxID, VendorProvider: r.VendorProvider,
+				GrantID: r.GrantID, Vendor: in.Vendor, VendorConnectionID: r.VendorConnectionID, VendorMailboxID: r.VendorMailboxID, VendorProvider: r.VendorProvider,
 			}
 			if p.Name == "" {
 				p.Name = nameFromEmail(email)

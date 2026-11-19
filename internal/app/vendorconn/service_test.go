@@ -252,6 +252,22 @@ func TestMailboxesMarksConnectedAndImportPicks(t *testing.T) {
 	}
 }
 
+func TestComposioImportCarriesItsTransportSource(t *testing.T) {
+	client := &fakeClient{boxes: []mailvendor.Mailbox{{ID: "ca-1", Email: "owner@gmail.com", Provider: mailvendor.ProviderGoogle, Status: "ACTIVE"}}}
+	s, _, _, imp, _ := newTestService(t, client)
+	org := uuid.New()
+	c, xerr := s.Create(context.Background(), org, uuid.New(), CreateInput{Vendor: mailvendor.VendorComposio, Fields: map[string]string{mailvendor.FieldAPIKey: "key"}})
+	if xerr != nil {
+		t.Fatal(xerr)
+	}
+	if _, xerr := s.Import(context.Background(), org, uuid.New(), c.ID, ImportInput{All: true}); xerr != nil {
+		t.Fatal(xerr)
+	}
+	if imp.in.Vendor != mailvendor.VendorComposio || len(imp.in.Rows) != 1 || imp.in.Rows[0].VendorMailboxID != "ca-1" {
+		t.Fatalf("import = %+v", imp.in)
+	}
+}
+
 func TestFieldsMapsCredentialsToImportColumns(t *testing.T) {
 	client := &fakeClient{creds: map[string]mailvendor.Credentials{
 		"a": {Password: "pw", AppPassword: "abcdefghijklmnop"},

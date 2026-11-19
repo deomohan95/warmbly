@@ -94,6 +94,7 @@ type EmailService interface {
 	// state names, so a caller removed mid-flow cannot finish it.
 	OAuthFinish(ctx context.Context, userID, code, state string, authorize FinishAuthorizer) (*models.Email, bool, *errx.Error)
 	OnboardSMTPIMAP(ctx context.Context, userID string, orgID *uuid.UUID, data *models.NewSMTPIMAPAccount) (*models.Email, *errx.Error)
+	OnboardComposio(ctx context.Context, userID string, orgID *uuid.UUID, data *models.NewComposioAccount) (*models.Email, *errx.Error)
 	// OnboardSMTPIMAPBulk connects many SMTP/IMAP mailboxes in one call and
 	// answers per row, so one bad password never fails the file. Rows past the
 	// workspace's allowance are refused before any credential is dialled.

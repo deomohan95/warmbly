@@ -50,3 +50,12 @@ func TestNewMailboxVolume(t *testing.T) {
 		t.Errorf("workspace mailbox starts at %d/%d/%d", limit, gap, warmup)
 	}
 }
+
+func TestComposioMailboxIsWarmupOnly(t *testing.T) {
+	if !(&Email{Vendor: "composio"}).WarmupOnly() {
+		t.Fatal("a Composio mailbox is not warmup-only")
+	}
+	if (&Email{Vendor: "inboxkit"}).WarmupOnly() || (&Email{}).WarmupOnly() {
+		t.Fatal("a native mailbox was marked warmup-only")
+	}
+}

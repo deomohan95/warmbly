@@ -438,6 +438,32 @@ func TestResolveVendorRowBuildsLikeAFileRow(t *testing.T) {
 	}
 }
 
+func TestComposioAccountPreservesProviderAndOpaqueIDs(t *testing.T) {
+	org, connection := uuid.New(), uuid.New()
+	for _, tc := range []struct {
+		name, vendorProvider, wantProvider, wantHost string
+	}{
+		{"gmail", "google", string(models.InboxProviderGoogle), string(mailhost.GoogleWorkspace)},
+		{"outlook", "microsoft", string(models.InboxProviderOutlook), string(mailhost.Microsoft365)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, xerr := newComposioAccount(repository.ImportWorkRow{OrgID: org, Email: "owner@acme.example"}, payload{
+				Name: "Owner", Vendor: "composio", VendorConnectionID: &connection,
+				VendorMailboxID: "ca-123", VendorProvider: tc.vendorProvider,
+			})
+			if xerr != nil {
+				t.Fatal(xerr)
+			}
+			if got.OrganizationID == nil || *got.OrganizationID != org || got.VendorConnectionID != connection || got.ConnectedAccountID != "ca-123" {
+				t.Fatalf("opaque links = %+v", got)
+			}
+			if string(got.Provider) != tc.wantProvider || got.MailHost != tc.wantHost || got.Email != "owner@acme.example" || got.Name != "Owner" {
+				t.Fatalf("account = %+v", got)
+			}
+		})
+	}
+}
+
 func TestPasteReadsASemicolonTable(t *testing.T) {
 	rows := parsePaste("email;password;name\na@x.test;p;w;Ann\n")
 	if len(rows) != 2 || len(rows[0]) != 3 || rows[1][0] != "a@x.test" {

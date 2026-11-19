@@ -38,7 +38,7 @@ type DomainManager interface {
 	UpsertDNSRecord(ctx context.Context, d Domain, r DNSRecord) error
 }
 
-// Every vendor's API sets a forward, so every client is a DomainManager.
+// Provisioning vendors expose domain management; transports such as Composio do not.
 var (
 	_ DomainManager = (*inboxKit)(nil)
 	_ DomainManager = (*zapmail)(nil)

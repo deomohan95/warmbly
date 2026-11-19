@@ -107,7 +107,7 @@ func fieldsFor(vendor string) map[string]string {
 }
 
 func TestDescriptorsStableAndComplete(t *testing.T) {
-	want := []string{VendorInboxKit, VendorZapmail, VendorMailforge, VendorInfraforge, VendorMaildoso, VendorCheapInboxes, VendorScaledMail}
+	want := []string{VendorInboxKit, VendorZapmail, VendorMailforge, VendorInfraforge, VendorMaildoso, VendorCheapInboxes, VendorScaledMail, VendorComposio}
 	var got []string
 	for _, d := range Descriptors() {
 		got = append(got, d.ID)
@@ -197,14 +197,17 @@ func TestUnauthorizedAllVendors(t *testing.T) {
 				writeJSON(w, status, `{"message":"invalid api key `+testKey+`"}`)
 			})
 			c := newTestClient(t, d.ID, fieldsFor(d.ID), srv.URL, nil)
-			for name, run := range map[string]func() error{
+			runs := map[string]func() error{
 				"verify": func() error { return c.Verify(context.Background()) },
 				"list":   func() error { _, err := c.List(context.Background()); return err },
-				"credentials": func() error {
+			}
+			if d.ID != VendorComposio {
+				runs["credentials"] = func() error {
 					_, err := c.Credentials(context.Background(), Mailbox{ID: "mb1", Email: "a@x.com"})
 					return err
-				},
-			} {
+				}
+			}
+			for name, run := range runs {
 				err := run()
 				if !errors.Is(err, ErrUnauthorized) {
 					t.Errorf("%s %s HTTP %d: err = %v, want ErrUnauthorized", d.ID, name, status, err)

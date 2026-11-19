@@ -26,6 +26,7 @@ type payload struct {
 	GrantID *uuid.UUID `json:"grant_id,omitempty"`
 	// Vendor rows fetch their credentials from the vendor when they are worked.
 	VendorConnectionID *uuid.UUID                   `json:"vendor_connection_id,omitempty"`
+	Vendor             string                       `json:"vendor,omitempty"`
 	VendorMailboxID    string                       `json:"vendor_mailbox_id,omitempty"`
 	VendorProvider     string                       `json:"vendor_provider,omitempty"`
 	Settings           models.MailboxImportSettings `json:"settings"`

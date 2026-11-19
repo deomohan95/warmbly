@@ -21,6 +21,7 @@ import (
 	"github.com/warmbly/warmbly/internal/observability/errs"
 	"github.com/warmbly/warmbly/internal/pkg/mailcause"
 	"github.com/warmbly/warmbly/internal/pkg/mailhost"
+	"github.com/warmbly/warmbly/internal/pkg/mailvendor"
 	"github.com/warmbly/warmbly/internal/pkg/typesafe"
 	"github.com/warmbly/warmbly/internal/repository"
 )
@@ -192,13 +193,41 @@ func (s *Service) process(ctx context.Context, w repository.ImportWorkRow) {
 		acc, xerr := s.mailboxes.Get(rowCtx, orgID.String(), existing.ID.String())
 		ours := w.AccountID != nil && existing.ID == *w.AccountID
 		if xerr == nil && acc != nil && (ours || acc.CreatedAt.After(w.ImportCreatedAt)) {
-			s.connected(ctx, w, p, acc, settings, userID)
+			if p.Vendor == mailvendor.VendorComposio {
+				s.connectedComposio(ctx, w, acc)
+			} else {
+				s.connected(ctx, w, p, acc, settings, userID)
+			}
 			return
 		}
 	}
 
 	if existing != nil && w.OnExisting == "skip" {
 		s.finish(ctx, w, models.ImportRowSkipped, "already_connected", "", "Already in this workspace.", &existing.ID, false)
+		return
+	}
+	if existing != nil && p.Vendor == mailvendor.VendorComposio {
+		s.finish(ctx, w, models.ImportRowSkipped, "already_connected", "", "Already in this workspace.", &existing.ID, false)
+		return
+	}
+
+	if p.Vendor == mailvendor.VendorComposio {
+		data, xerr := newComposioAccount(w, p)
+		if xerr != nil {
+			s.fail(ctx, w, xerr)
+			return
+		}
+		var acc *models.Email
+		acc, xerr = s.emails.OnboardComposio(rowCtx, userID, &orgID, &data)
+		if xerr != nil {
+			if errors.Is(xerr, errx.ErrEmailOnboardAlreadyExists) {
+				s.finish(ctx, w, models.ImportRowSkipped, "already_connected", "", "Already imported from this Composio connection.", nil, false)
+				return
+			}
+			s.fail(ctx, w, xerr)
+			return
+		}
+		s.connectedComposio(ctx, w, acc)
 		return
 	}
 
@@ -373,6 +402,38 @@ func (s *Service) connected(ctx context.Context, w repository.ImportWorkRow, p p
 	s.link(ctx, p, acc.ID)
 	note := s.applySettings(ctx, w.OrgID, userID, acc.ID, p, settings, false)
 	s.finish(ctx, w, models.ImportRowConnected, "", "", note, &acc.ID, false)
+}
+
+func (s *Service) connectedComposio(ctx context.Context, w repository.ImportWorkRow, acc *models.Email) {
+	_ = s.repo.SetRowAccount(ctx, w.ImportID, w.Line, w.Attempts, acc.ID)
+	if s.auditor != nil {
+		s.auditor.LogAction(ctx, w.OrgID, *w.CreatedBy, models.AuditActionConnect, models.AuditEntityEmailAccount, &acc.ID, "", "", nil,
+			map[string]string{"provider": acc.Provider, "email": acc.Email, "import_id": w.ImportID.String()})
+	}
+	if s.warmup != nil {
+		_ = s.warmup.EnsureWarmupScheduled(ctx, acc.ID)
+	}
+	s.finish(ctx, w, models.ImportRowConnected, "", "", "Warmup-only mailbox started at 5 messages/day and will ramp to 10.", &acc.ID, false)
+}
+
+func newComposioAccount(w repository.ImportWorkRow, p payload) (models.NewComposioAccount, *errx.Error) {
+	if p.VendorConnectionID == nil || p.VendorMailboxID == "" {
+		return models.NewComposioAccount{}, errx.ErrInvalid
+	}
+	provider := models.InboxProvider("")
+	switch p.VendorProvider {
+	case mailvendor.ProviderGoogle:
+		provider = models.InboxProviderGoogle
+	case mailvendor.ProviderMicrosoft:
+		provider = models.InboxProviderOutlook
+	default:
+		return models.NewComposioAccount{}, errx.ErrInvalid
+	}
+	return models.NewComposioAccount{
+		OrganizationID: &w.OrgID, Provider: provider, Name: p.Name, Email: w.Email,
+		MailHost:           string(mailhost.ForMailbox("", string(provider), w.Email)),
+		VendorConnectionID: *p.VendorConnectionID, ConnectedAccountID: p.VendorMailboxID,
+	}, nil
 }
 
 // domainExtras applies the review step's tracking host and root redirect for the row's domain.

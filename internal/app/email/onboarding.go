@@ -341,6 +341,29 @@ func (s *emailService) OnboardSMTPIMAP(ctx context.Context, userID string, orgID
 	return acc, nil
 }
 
+// OnboardComposio stores a warmup-only Gmail or Outlook mailbox without
+// copying Composio's API key or provider OAuth grant into mailbox credentials.
+func (s *emailService) OnboardComposio(ctx context.Context, userID string, orgID *uuid.UUID, data *models.NewComposioAccount) (*models.Email, *errx.Error) {
+	allowance, xerr := s.guardInboxLimit(ctx, orgID)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if existing, xerr := s.findExisting(ctx, userID, orgID, data.Email); xerr != nil {
+		return nil, xerr
+	} else if existing != nil {
+		return nil, errx.ErrEmailOnboardAlreadyExists
+	}
+	data.OrganizationID, data.Allowance = orgID, allowance
+	account, xerr := s.emailRepository.NewComposioAccount(ctx, userID, *data)
+	if xerr != nil {
+		return nil, xerr
+	}
+	s.publishAccountEvent(ctx, pubsub.EventAccountConnected, account)
+	s.dispatchAccountConnected(ctx, orgID, account)
+	s.loadAccountBestEffort(ctx, account.ID)
+	return account, nil
+}
+
 // dispatchAccountConnected fires an email_account.connected webhook event
 // to any subscribed endpoints. Failures here are best-effort and never
 // block the onboarding flow.

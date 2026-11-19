@@ -21,6 +21,7 @@ const (
 	VendorMaildoso     = "maildoso"
 	VendorCheapInboxes = "cheapinboxes"
 	VendorScaledMail   = "scaledmail"
+	VendorComposio     = "composio"
 )
 
 // Field keys a descriptor may ask for.
@@ -284,6 +285,14 @@ var descriptors = []Descriptor{
 		},
 		Verified: true,
 	},
+	{
+		ID:         VendorComposio,
+		Label:      "Composio",
+		Website:    "https://composio.dev",
+		KeyHelpURL: "https://app.composio.dev/settings",
+		Fields:     []Field{apiKeyField("Project settings in the Composio dashboard. Active Gmail and Outlook connections are listed.")},
+		Verified:   true,
+	},
 }
 
 func apiKeyField(help string) Field {
@@ -349,6 +358,8 @@ func New(vendor string, fields map[string]string, opts ...Option) (Client, error
 		return newCheapInboxes(vals, o), nil
 	case VendorScaledMail:
 		return newScaledMail(vals, o), nil
+	case VendorComposio:
+		return newComposio(vals, o), nil
 	}
 	return nil, ErrUnknownVendor
 }

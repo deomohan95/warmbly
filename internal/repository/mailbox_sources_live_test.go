@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
 	"github.com/warmbly/warmbly/internal/pkg/encrypt"
 )
@@ -154,6 +155,45 @@ func TestLiveMailboxSourcesVendors(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT vendor_connection_id FROM email_accounts WHERE id = $1`, box).Scan(&link)
 	if link != nil {
 		t.Fatal("the mailbox kept a link to a deleted connection")
+	}
+}
+
+func TestLiveComposioMailboxDefaultsAndDuplicates(t *testing.T) {
+	handle, pool := liveContactDB(t)
+	requireSchemaVersion(t, pool, 403)
+	f := newImportFixture(t, pool)
+	connections := NewVendorConnectionRepository(handle)
+	emails := NewEmailRepostory(handle, nil)
+	ctx := context.Background()
+
+	connection := &models.VendorConnection{ID: uuid.New(), OrganizationID: f.org, Vendor: "composio", Label: "Composio", Credentials: "sealed-api-key"}
+	if err := connections.Create(ctx, connection, f.owner); err != nil {
+		t.Fatal(err)
+	}
+	data := models.NewComposioAccount{
+		OrganizationID: &f.org, Provider: models.InboxProviderGoogle, Name: "Owner", Email: "owner-" + f.org.String()[:8] + "@acme.example",
+		MailHost: "google_workspace", VendorConnectionID: connection.ID, ConnectedAccountID: "ca-123",
+	}
+	account, xerr := emails.NewComposioAccount(ctx, f.owner.String(), data)
+	if xerr != nil {
+		t.Fatal(xerr)
+	}
+	if !account.WarmupOnly() || account.Provider != "gmail" || account.CampaignLimit != 0 || account.Warmup == nil || account.WarmupPausedAt != nil || account.WarmupBase != 5 || account.WarmupIncrease != 1 || account.WarmupMax != 10 {
+		t.Fatalf("Composio defaults = %+v", account)
+	}
+	if account.VendorConnectionID == nil || *account.VendorConnectionID != connection.ID || account.VendorMailboxID != "ca-123" {
+		t.Fatalf("Composio link = %+v", account)
+	}
+	if _, xerr := emails.NewComposioAccount(ctx, f.owner.String(), data); xerr != errx.ErrEmailOnboardAlreadyExists {
+		t.Fatalf("duplicate address = %v", xerr)
+	}
+	data.Email = "renamed-" + f.org.String()[:8] + "@acme.example"
+	if _, xerr := emails.NewComposioAccount(ctx, f.owner.String(), data); xerr != errx.ErrEmailOnboardAlreadyExists {
+		t.Fatalf("duplicate connected account = %v", xerr)
+	}
+	stored, err := connections.Get(ctx, f.org, connection.ID)
+	if err != nil || stored.Credentials != "sealed-api-key" {
+		t.Fatalf("sealed connection changed: %+v, %v", stored, err)
 	}
 }
 

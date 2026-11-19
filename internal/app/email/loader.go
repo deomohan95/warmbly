@@ -462,6 +462,9 @@ func (s *emailService) preloadAddWorkerEmail(ctx context.Context, acc *models.Em
 }
 
 func (s *emailService) buildAddWorkerEmail(ctx context.Context, acc *models.Email) (*models.AddWorkerEmail, error) {
+	if acc.WarmupOnly() {
+		return composioWorkerPayload(acc)
+	}
 	if snapshots, ok := s.emailRepository.(repository.EmailTransportSnapshot); ok {
 		preload, err := s.preloadAddWorkerEmail(ctx, acc)
 		if err != nil {
@@ -486,6 +489,32 @@ func (s *emailService) buildAddWorkerEmail(ctx context.Context, acc *models.Emai
 		return payload, err
 	}
 	return s.buildAddWorkerEmailSnapshot(ctx, acc, s.emailRepository, nil)
+}
+
+func composioWorkerPayload(acc *models.Email) (*models.AddWorkerEmail, error) {
+	if acc == nil || !acc.WarmupOnly() || acc.VendorConnectionID == nil || acc.VendorMailboxID == "" {
+		return nil, fmt.Errorf("invalid Composio mailbox link")
+	}
+	userID, err := uuid.Parse(acc.UserID)
+	if err != nil {
+		return nil, err
+	}
+	first, last := splitName(acc.Name)
+	return &models.AddWorkerEmail{
+		TransportGeneration: acc.TransportGeneration,
+		ID:                  acc.ID,
+		UserID:              userID,
+		OrganizationID:      acc.OrganizationID,
+		Email:               acc.Email,
+		FirstName:           first,
+		LastName:            last,
+		Type:                models.InboxProvider(acc.Provider),
+		Brokered:            true,
+		Composio: &models.AddWorkerEmailComposioData{
+			ConnectionID:       *acc.VendorConnectionID,
+			ConnectedAccountID: acc.VendorMailboxID,
+		},
+	}, nil
 }
 
 func (s *emailService) buildAddWorkerEmailSnapshot(ctx context.Context, acc *models.Email, repo repository.EmailRepository, preload *addWorkerEmailPreload) (*models.AddWorkerEmail, error) {
