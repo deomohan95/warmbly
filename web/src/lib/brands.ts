@@ -25,7 +25,7 @@ const HOST_LOGOS: Record<string, string> = {
     zoho: "zoho.png",
 };
 
-export const VENDOR_IDS = ["inboxkit", "zapmail", "mailforge", "infraforge", "maildoso", "cheapinboxes", "scaledmail"] as const;
+export const VENDOR_IDS = ["inboxkit", "zapmail", "mailforge", "infraforge", "maildoso", "cheapinboxes", "scaledmail", "composio"] as const;
 const VENDOR_SET = new Set<string>(VENDOR_IDS);
 
 export function normBrand(id?: string | null): string {
@@ -35,6 +35,7 @@ export function normBrand(id?: string | null): string {
 /** The shipped image for a host or vendor id, if any. */
 export function brandImage(id?: string | null): string | null {
     const k = normBrand(id);
+    if (k === "composio") return "/logos/vendors/composio.svg";
     if (VENDOR_SET.has(k)) return `/logos/vendors/${k}.png`;
     if (HOST_LOGOS[k]) return `/logos/hosts/${HOST_LOGOS[k]}`;
     return null;

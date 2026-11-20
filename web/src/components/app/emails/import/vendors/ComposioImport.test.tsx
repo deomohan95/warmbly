@@ -37,4 +37,5 @@ it("opens the one-key Composio warmup flow directly", () => {
     expect(container.querySelectorAll('input[type="password"]')).toHaveLength(1);
     expect(screen.getByText(/warmup partners only/i)).toBeInTheDocument();
     expect(screen.getByText(/5.*10/i)).toBeInTheDocument();
+    expect(container.querySelector('img[src="/logos/vendors/composio.svg"]')).toBeInTheDocument();
 });
