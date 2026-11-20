@@ -1700,8 +1700,8 @@ func (r *warmupRepository) acceptReceipt(ctx context.Context, q interface {
 	}
 	var lineage, awaitingSend, retired, settled bool
 	if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM warmup_tasks WHERE task_id=$1 AND lineage_version=1),
-		EXISTS(SELECT 1 FROM warmup_tasks w JOIN tasks sent ON sent.id=w.task_id
-		WHERE w.task_id=$1 AND w.lineage_version=1 AND (sent.status<>'completed' OR COALESCE(sent.send_result_state,'')<>'sent' OR ($2='' AND $4::uuid<>$3::uuid))),
+		EXISTS(SELECT 1 FROM tasks sent WHERE sent.id=$1 AND
+			(sent.status<>'completed' OR ($2='' AND (COALESCE(sent.send_result_state,'')<>'sent' OR $4::uuid<>$3::uuid)))),
 		EXISTS(SELECT 1 FROM warmup_tokens WHERE token=$3 AND sent_retired_at IS NOT NULL)
 		OR EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND warmup_send_retired_at IS NOT NULL),
 		EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND status IN ('failed','cancelled'))`, token.TaskID, token.SentMessageID, token.Token, proof.Token).Scan(&lineage, &awaitingSend, &retired, &settled); err != nil {
@@ -1791,14 +1791,17 @@ func (r *warmupRepository) RecordWarmupTokenDelivery(ctx context.Context, taskID
 // between two pool members could claim a pending token and vanish from the
 // recipient's unibox.
 func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipientAccountID uuid.UUID, senderAddress, messageID, subject string) (*models.WarmupToken, error) {
-	messageID = strings.Trim(strings.TrimSpace(messageID), "<>")
+	messageID = strings.TrimSpace(messageID)
 	senderAddress = strings.TrimSpace(senderAddress)
 	subject = strings.TrimSpace(subject)
 	if messageID == "" && (senderAddress == "" || subject == "") {
 		return nil, nil
 	}
-	if messageID != "" && !realMessageID(messageID) {
-		return nil, nil
+	if messageID != "" {
+		var ok bool
+		if messageID, ok = normalizeMessageID(messageID); !ok {
+			return nil, nil
+		}
 	}
 
 	const matchesMessageID = `($2 <> '' AND wt.sent_message_id <> '' AND btrim(wt.sent_message_id, '<>') = $2)`
@@ -1848,28 +1851,44 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 	if err != nil {
 		return nil, err
 	}
+	confirmed, ok := normalizeMessageID(stored)
+	if !ok || confirmed != messageID {
+		return nil, nil
+	}
 	token.SentMessageID = stored
 	return token, nil
 }
 
-func realMessageID(value string) bool {
-	value = strings.Trim(strings.TrimSpace(value), "<>")
-	if value == "" || strings.HasPrefix(strings.ToLower(value), "no-msgid/") || strings.ContainsAny(value, " \t\r\n") {
-		return false
+func normalizeMessageID(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "<") || strings.HasSuffix(value, ">") {
+		if !strings.HasPrefix(value, "<") || !strings.HasSuffix(value, ">") || strings.Count(value, "<") != 1 || strings.Count(value, ">") != 1 {
+			return "", false
+		}
+		value = value[1 : len(value)-1]
+	}
+	if value == "" || strings.HasPrefix(strings.ToLower(value), "no-msgid/") || strings.ContainsAny(value, "<> \t\r\n") {
+		return "", false
 	}
 	at := strings.LastIndexByte(value, '@')
-	return strings.Count(value, "@") == 1 && at > 0 && at < len(value)-1
+	return value, strings.Count(value, "@") == 1 && at > 0 && at < len(value)-1
 }
 
 var ErrWarmupDeliveryPending = errors.New("warmup send is awaiting its provider message identifier")
 
 // IsWarmupDelivery recognizes either mailbox's copy without consuming a token or repeating engagement.
 func (r *warmupRepository) IsWarmupDelivery(ctx context.Context, accountID uuid.UUID, senderAddress, messageID, subject string) (bool, error) {
-	messageID = strings.Trim(strings.TrimSpace(messageID), "<>")
+	messageID = strings.TrimSpace(messageID)
 	senderAddress = strings.TrimSpace(senderAddress)
 	subject = strings.TrimSpace(subject)
 	if messageID == "" && (senderAddress == "" || subject == "") {
 		return false, nil
+	}
+	if messageID != "" {
+		var ok bool
+		if messageID, ok = normalizeMessageID(messageID); !ok {
+			return false, nil
+		}
 	}
 	query := `
 		SELECT EXISTS (
@@ -1886,27 +1905,27 @@ func (r *warmupRepository) IsWarmupDelivery(ctx context.Context, accountID uuid.
 		    JOIN tasks t ON t.id = wt.task_id
 		    WHERE (wt.recipient_account_id = $1 OR wt.sender_account_id = $1)
 		      AND $2 <> '' AND wt.sent_message_id = '' AND btrim(t.message_id, '<>') = $2
-		  ) OR EXISTS (
-		    SELECT 1 FROM warmup_tokens wt
+		  ) OR 1 = (
+		    SELECT COUNT(*) FROM warmup_tokens wt
 		    JOIN email_accounts ea ON ea.id = wt.sender_account_id
 		    WHERE wt.recipient_account_id = $1 AND $3 <> '' AND $4 <> ''
 		      AND ($2 = '' OR wt.sent_message_id = '')
 		      AND wt.created_at > NOW() - INTERVAL '2 days'
 		      AND wt.subject <> '' AND lower(btrim(wt.subject)) = lower($4)
 		      AND lower(ea.email) = lower($3)
-		  ), EXISTS (
-		    SELECT 1 FROM warmup_tokens wt
+		  ), 1 = (
+		    SELECT COUNT(*) FROM warmup_tokens wt
 		    JOIN email_accounts ea ON ea.id = wt.sender_account_id
 		    JOIN tasks t ON t.id = wt.task_id
 		    WHERE wt.sender_account_id = $1 AND $3 <> '' AND $4 <> ''
 		      AND lower(ea.email) = lower($3) AND lower(btrim(wt.subject)) = lower($4)
 		      AND wt.sent_message_id = '' AND wt.expires_at > NOW()
 		      AND t.status IN ('active', 'completed', 'dead_lettered')
-		  ) OR EXISTS (
+		  ) OR 1 = (
 		    -- A live arrival from the sender of a send not yet confirmed: its
 		    -- subject may not survive delivery, the confirmed id will. The
 		    -- historical sweep passes no subject and is never held.
-		    SELECT 1 FROM warmup_tokens wt
+		    SELECT COUNT(*) FROM warmup_tokens wt
 		    JOIN email_accounts ea ON ea.id = wt.sender_account_id
 		    JOIN tasks t ON t.id = wt.task_id
 		    WHERE wt.recipient_account_id = $1 AND $3 <> '' AND $4 <> ''

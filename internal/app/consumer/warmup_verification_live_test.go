@@ -349,6 +349,47 @@ func TestLiveWarmupLineageConsumerReceiptGuards(t *testing.T) {
 	}
 }
 
+func TestLiveAmbiguousWarmupPairRemainsVisibleInUnibox(t *testing.T) {
+	s, handle := liveWarmupService(t)
+	ctx := t.Context()
+	f := newWarmupFixture(t, handle)
+	f.mintToken(t, s.WarmupRepo)
+	f.mintToken(t, s.WarmupRepo)
+	e := f.arrival("<ordinary@test.local>", nil)
+
+	if err := s.HandleNewEmail(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	var visible, receipts int
+	if err := handle.QueryRow(ctx, `SELECT
+		(SELECT COUNT(*) FROM unibox_emails WHERE id=$1),
+		(SELECT COUNT(*) FROM warmup_received WHERE sender_account_id=$2)`, e.Message.ID, f.sender).Scan(&visible, &receipts); err != nil {
+		t.Fatal(err)
+	}
+	if visible != 1 || receipts != 0 {
+		t.Fatalf("ambiguous arrival: visible=%d receipts=%d", visible, receipts)
+	}
+}
+
+func TestLiveMalformedWarmupMessageIDRemainsVisibleInUnibox(t *testing.T) {
+	s, handle := liveWarmupService(t)
+	ctx := t.Context()
+	f := newWarmupFixture(t, handle)
+	f.mintToken(t, s.WarmupRepo)
+	e := f.arrival("<>", nil)
+
+	if err := s.HandleNewEmail(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	var visible int
+	if err := handle.QueryRow(ctx, `SELECT COUNT(*) FROM unibox_emails WHERE id=$1`, e.Message.ID).Scan(&visible); err != nil {
+		t.Fatal(err)
+	}
+	if visible != 1 {
+		t.Fatalf("malformed-id arrival visible=%d", visible)
+	}
+}
+
 // The regression: a warmup email that arrives with no verify header must still
 // be verified, consumed and kept out of the recipient's unibox.
 func TestLiveWarmupVerifiesByDeliveredMessageIDWhenTheHeaderIsStripped(t *testing.T) {
@@ -391,22 +432,32 @@ func TestLiveWarmupVerifiesByDeliveredMessageIDWhenTheHeaderIsStripped(t *testin
 	}
 }
 
-// The Message-ID is the strongest key, but it depends on the worker's send
-// result having landed first. When it has not, the pending token for this
-// exact sender/recipient/subject still resolves.
-func TestLiveWarmupVerifiesByPairAndSubjectBeforeTheSendResultLands(t *testing.T) {
+// A pair/subject candidate is not send evidence. It resolves only after the
+// worker's durable send result supplies the provider Message-ID.
+func TestLiveWarmupPairWaitsForTheSendResultBeforeVerification(t *testing.T) {
 	s, handle := liveWarmupService(t)
 	ctx := context.Background()
 	f := newWarmupFixture(t, handle)
 	token := f.mintToken(t, s.WarmupRepo)
+	e := f.arrival(f.sentMsgID, nil)
 
 	// No HandleEmailSent yet: sent_message_id is still empty.
-	if handled, err := s.handleUnmarkedWarmupEmail(ctx, f.arrival("<"+uuid.NewString()+"@outlook.com>", nil)); err != nil || !handled {
-		t.Fatal("a pending token for this pair and subject must resolve")
+	if handled, err := s.handleUnmarkedWarmupEmail(ctx, e); err != nil || handled {
+		t.Fatalf("unconfirmed pair resolved: handled=%t err=%v", handled, err)
 	}
 	stored, err := s.WarmupRepo.FindWarmupToken(ctx, token)
+	if err != nil || stored == nil || stored.ConsumedAt != nil {
+		t.Fatalf("unconfirmed token changed: %+v (err %v)", stored, err)
+	}
+	if err := s.HandleEmailSent(ctx, models.SendEmailResult{TaskID: f.task, Success: true, MessageID: f.sentMsgID}); err != nil {
+		t.Fatal(err)
+	}
+	if handled, err := s.handleUnmarkedWarmupEmail(ctx, e); err != nil || !handled {
+		t.Fatalf("confirmed pair did not resolve: handled=%t err=%v", handled, err)
+	}
+	stored, err = s.WarmupRepo.FindWarmupToken(ctx, token)
 	if err != nil || stored == nil || stored.ConsumedAt == nil {
-		t.Errorf("token should be consumed: %+v (err %v)", stored, err)
+		t.Errorf("confirmed token should be consumed: %+v (err %v)", stored, err)
 	}
 }
 
