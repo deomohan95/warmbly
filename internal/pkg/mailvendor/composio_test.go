@@ -87,6 +87,40 @@ func TestComposioListPagesActiveMailAccountsAndUsesHeaderAuth(t *testing.T) {
 	}
 }
 
+func TestComposioListUsesConnectedAccountDisplayNameWithoutProfileCall(t *testing.T) {
+	srv := newRecorder(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/connected_accounts" {
+			http.Error(w, "unexpected request", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, `{
+			"items":[{
+				"id":"ca-gmail",
+				"status":"ACTIVE",
+				"toolkit":{"slug":"gmail"},
+				"state":{"authScheme":"OAUTH2","val":{"displayName":"alice@gmail.com"}}
+			}],
+			"next_cursor":null,
+			"total_pages":1,
+			"current_page":1,
+			"total_items":1
+		}`)
+	})
+
+	c := newTestClient(t, VendorComposio, fieldsFor(VendorComposio), srv.URL, nil)
+	got, err := c.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	want := []Mailbox{{ID: "ca-gmail", Email: "alice@gmail.com", Domain: "gmail.com", Provider: ProviderGoogle, Status: "ACTIVE"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("List() = %#v, want %#v", got, want)
+	}
+	if requests := srv.requests(); len(requests) != 1 {
+		t.Fatalf("requests = %d, want only the connected account list", len(requests))
+	}
+}
+
 func assertComposioProfileRequest(t *testing.T, r *http.Request, accountID string) {
 	t.Helper()
 	var body struct {

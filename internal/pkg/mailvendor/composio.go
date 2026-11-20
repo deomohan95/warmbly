@@ -42,6 +42,11 @@ type composioAccount struct {
 	Toolkit struct {
 		Slug string `json:"slug"`
 	} `json:"toolkit"`
+	State struct {
+		Val struct {
+			DisplayName string `json:"displayName"`
+		} `json:"val"`
+	} `json:"state"`
 }
 
 func (c *composio) List(ctx context.Context) ([]Mailbox, error) {
@@ -74,10 +79,14 @@ func (c *composio) List(ctx context.Context) ([]Mailbox, error) {
 			if provider == "" {
 				continue
 			}
-			mailbox, err := c.profile(ctx, account, provider, action)
-			if err != nil {
-				profileErr = err
-				continue
+			mailbox, ok := composioMailbox(account, provider)
+			if !ok {
+				var err error
+				mailbox, err = c.profile(ctx, account, provider, action)
+				if err != nil {
+					profileErr = err
+					continue
+				}
 			}
 			out = append(out, mailbox)
 			if len(out) >= MaxMailboxes {
@@ -97,6 +106,17 @@ func (c *composio) List(ctx context.Context) ([]Mailbox, error) {
 		return nil, profileErr
 	}
 	return out, nil
+}
+
+func composioMailbox(account composioAccount, provider string) (Mailbox, bool) {
+	email := strings.TrimSpace(account.State.Val.DisplayName)
+	parsed, err := mail.ParseAddress(email)
+	if err != nil || !strings.EqualFold(parsed.Address, email) {
+		return Mailbox{}, false
+	}
+	return Mailbox{
+		ID: account.ID, Email: parsed.Address, Domain: domainOf(parsed.Address), Provider: provider, Status: account.Status,
+	}, true
 }
 
 func composioProvider(account composioAccount) (provider, profileAction string) {
