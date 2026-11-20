@@ -314,7 +314,7 @@ func TestLiveFindDeliveredWarmupTokenDoesNotRecordBeforeProviderSuccess(t *testi
 }
 
 func TestLiveFindDeliveredWarmupTokenRejectsSyntheticAndMalformedMessageIDs(t *testing.T) {
-	for _, messageID := range []string{"no-msgid/INBOX/1/9", "not-a-message-id", "two@@example.test", "<broken@example.test", "broken@example.test>", "<<broken@example.test>>", "<>", "bad,local@example.test", "bad\x01local@example.test", "\vvalid@example.test\f", "a..b@example.test"} {
+	for _, messageID := range []string{"no-msgid/INBOX/1/9", "not-a-message-id", "two@@example.test", "<broken@example.test", "broken@example.test>", "<<broken@example.test>>", "<>", "bad,local@example.test", "bad\x01local@example.test", "\vvalid@example.test\f", "a..b@example.test", "a@.example.test", "a@example.test;"} {
 		t.Run(messageID, func(t *testing.T) {
 			f := newPoolLinkFixture(t)
 			ctx := t.Context()

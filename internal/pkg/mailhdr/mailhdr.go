@@ -104,7 +104,24 @@ func ValidMessageID(s string) bool {
 			return false
 		}
 	}
-	return strings.Count(id, "@") == 1 && id[0] != '@' && id[len(id)-1] != '@' && !strings.Contains(id, "..")
+	local, domain, ok := strings.Cut(id, "@")
+	return ok && !strings.Contains(domain, "@") && validMessageIDAtom(local) && validMessageIDAtom(domain)
+}
+
+func validMessageIDAtom(s string) bool {
+	if s == "" || s[0] == '.' || s[len(s)-1] == '.' || strings.Contains(s, "..") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			continue
+		}
+		if !strings.ContainsRune("!#$%&'*+-/=?^_`{|}~.", rune(c)) {
+			return false
+		}
+	}
+	return true
 }
 
 // maxHeaderValue is RFC 5322's line limit, the most one unfolded value can be.

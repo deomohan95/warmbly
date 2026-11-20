@@ -422,6 +422,47 @@ func TestLiveSanitizedMalformedMessageIDDoesNotMatchWarmupCleanup(t *testing.T) 
 	}
 }
 
+func TestLiveEmptySanitizedMessageIDStaysQuarantinedThroughReplay(t *testing.T) {
+	s, handle := liveWarmupService(t)
+	ctx := t.Context()
+	f := newWarmupFixture(t, handle)
+	realRepo := s.WarmupRepo
+	token := f.mintToken(t, realRepo)
+	s.WarmupRepo = &threadReplyRepo{err: errors.New("lookup unavailable")}
+	e := f.arrival("\x00", nil)
+	e.Message.InReplyTo = []string{"<ordinary-parent@example.test>"}
+
+	if err := s.HandleNewEmail(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	var pending int
+	if err := handle.QueryRow(ctx, `SELECT COUNT(*) FROM unibox_pending_emails WHERE id=$1`, e.Message.ID).Scan(&pending); err != nil || pending != 1 {
+		t.Fatalf("pending=%d err=%v", pending, err)
+	}
+	s.WarmupRepo = realRepo
+	if err := s.HandleEmailSent(ctx, models.SendEmailResult{TaskID: f.task, Success: true, MessageID: f.sentMsgID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handle.Exec(ctx, `UPDATE unibox_pending_emails SET retry_at=NOW() WHERE id=$1`, e.Message.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.retryPendingWarmupVerification(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var visible int
+	var storedID string
+	if err := handle.QueryRow(ctx, `SELECT COUNT(*),COALESCE(MAX(message_id),'') FROM unibox_emails WHERE id=$1`, e.Message.ID).Scan(&visible, &storedID); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := realRepo.FindWarmupToken(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if visible != 1 || storedID == "" || mailhdr.ValidMessageID(storedID) || stored == nil || stored.ConsumedAt != nil {
+		t.Fatalf("replayed malformed id: visible=%d stored_id=%q token=%+v", visible, storedID, stored)
+	}
+}
+
 // The regression: a warmup email that arrives with no verify header must still
 // be verified, consumed and kept out of the recipient's unibox.
 func TestLiveWarmupVerifiesByDeliveredMessageIDWhenTheHeaderIsStripped(t *testing.T) {

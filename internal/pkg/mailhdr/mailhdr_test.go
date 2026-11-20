@@ -55,7 +55,7 @@ func TestValidMessageID(t *testing.T) {
 			t.Errorf("ValidMessageID(%q) = false", s)
 		}
 	}
-	for _, s := range []string{"", "nope", "<>", "<a@b>\r\nBcc: x@y.com", "<a b@c>", "<a@b><c@d>", "a\tb", "bad,local@example.test", "bad\x01local@example.test", "\vvalid@example.test\f", "a..b@example.test"} {
+	for _, s := range []string{"", "nope", "<>", "<a@b>\r\nBcc: x@y.com", "<a b@c>", "<a@b><c@d>", "a\tb", "bad,local@example.test", "bad\x01local@example.test", "\vvalid@example.test\f", "a..b@example.test", "a@.example.test", "a@example.test;"} {
 		if ValidMessageID(s) {
 			t.Errorf("ValidMessageID(%q) = true", s)
 		}
