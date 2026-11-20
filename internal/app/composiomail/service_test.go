@@ -195,6 +195,16 @@ func TestComposioBrokerMatchesBeforePersistingAndBindsActions(t *testing.T) {
 			t.Fatalf("response = %+v, error = %v, call = %+v", out, xerr, executor.call)
 		}
 	})
+	t.Run("match requires an observed message id", func(t *testing.T) {
+		svc, executor, box := composioFixture(t, "gmail")
+		svc.warmup = warmupAccess{token: token}
+		out, xerr := svc.Execute(t.Context(), box.ID, models.ComposioMailRequest{Operation: models.ComposioMailMatchWarmup, Arguments: map[string]any{
+			"sender": "partner@example.test", "subject": "hello",
+		}})
+		if xerr == nil || xerr.Code != errx.BadRequest || out != nil || executor.call.action != "" {
+			t.Fatalf("response = %+v, error = %v, call = %+v", out, xerr, executor.call)
+		}
+	})
 	t.Run("unverified message cannot be changed", func(t *testing.T) {
 		svc, executor, box := composioFixture(t, "gmail")
 		svc.warmup = warmupAccess{allowed: false}

@@ -85,7 +85,7 @@ func parseOne(s string) (*mail.Address, bool) {
 }
 
 // ValidMessageID reports whether s is one Message-ID, bracketed or not:
-// printable ASCII with no whitespace and no angle brackets inside.
+// printable ASCII with one @ and no whitespace, comma, or embedded brackets.
 func ValidMessageID(s string) bool {
 	id := strings.TrimSpace(s)
 	if strings.HasPrefix(id, "<") && strings.HasSuffix(id, ">") {
@@ -95,11 +95,11 @@ func ValidMessageID(s string) bool {
 		return false
 	}
 	for i := 0; i < len(id); i++ {
-		if c := id[i]; c <= ' ' || c > '~' || c == '<' || c == '>' {
+		if c := id[i]; c <= ' ' || c > '~' || c == '<' || c == '>' || c == ',' {
 			return false
 		}
 	}
-	return true
+	return strings.Count(id, "@") == 1 && id[0] != '@' && id[len(id)-1] != '@'
 }
 
 // maxHeaderValue is RFC 5322's line limit, the most one unfolded value can be.

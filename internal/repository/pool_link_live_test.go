@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -299,7 +301,7 @@ func TestLiveFindDeliveredWarmupTokenDoesNotRecordBeforeProviderSuccess(t *testi
 	}
 
 	found, err := f.warmup.FindDeliveredWarmupToken(ctx, f.recipient, f.senderTo, "early@test.local", "Following up")
-	if err != nil || found != nil {
+	if !errors.Is(err, ErrWarmupDeliveryPending) || found != nil {
 		t.Fatalf("unconfirmed pair match: token=%+v err=%v", found, err)
 	}
 	var stored string
@@ -312,7 +314,7 @@ func TestLiveFindDeliveredWarmupTokenDoesNotRecordBeforeProviderSuccess(t *testi
 }
 
 func TestLiveFindDeliveredWarmupTokenRejectsSyntheticAndMalformedMessageIDs(t *testing.T) {
-	for _, messageID := range []string{"no-msgid/INBOX/1/9", "not-a-message-id", "two@@example.test", "<broken@example.test", "broken@example.test>", "<<broken@example.test>>", "<>"} {
+	for _, messageID := range []string{"no-msgid/INBOX/1/9", "not-a-message-id", "two@@example.test", "<broken@example.test", "broken@example.test>", "<<broken@example.test>>", "<>", "bad,local@example.test", "bad\x01local@example.test"} {
 		t.Run(messageID, func(t *testing.T) {
 			f := newPoolLinkFixture(t)
 			ctx := t.Context()
@@ -345,28 +347,32 @@ func TestLiveFindDeliveredWarmupTokenRejectsSyntheticAndMalformedMessageIDs(t *t
 func TestLiveFindDeliveredWarmupTokenConcurrentObserversReturnOnlyTheirOwnMessageID(t *testing.T) {
 	f := newPoolLinkFixture(t)
 	ctx := t.Context()
-	f.token(t, "", "Following up", false)
+	token := f.token(t, "", "Following up", false)
 	if _, err := f.pool.Exec(ctx, `UPDATE tasks SET send_result_state='sent' WHERE id=$1`, f.task); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version)VALUES($1,1)`, f.task); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.pool.Exec(ctx, `CREATE OR REPLACE FUNCTION test_pause_warmup_message_id_update() RETURNS trigger LANGUAGE plpgsql AS $$
+	suffix := strings.ReplaceAll(f.task.String(), "-", "")
+	functionName, triggerName := "test_pause_warmup_"+suffix, "test_pause_warmup_"+suffix
+	if _, err := f.pool.Exec(ctx, fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN PERFORM pg_sleep(0.2); RETURN NEW; END $$;
-		CREATE TRIGGER test_pause_warmup_message_id_update BEFORE UPDATE OF sent_message_id ON warmup_tokens
-		FOR EACH ROW WHEN (OLD.sent_message_id='' AND NEW.sent_message_id<>'') EXECUTE FUNCTION test_pause_warmup_message_id_update()`); err != nil {
+		CREATE TRIGGER %s BEFORE UPDATE OF sent_message_id ON warmup_tokens
+		FOR EACH ROW WHEN (OLD.task_id='%s'::uuid AND OLD.sent_message_id='' AND NEW.sent_message_id<>'') EXECUTE FUNCTION %s()`,
+		functionName, triggerName, f.task, functionName)); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := f.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS test_pause_warmup_message_id_update ON warmup_tokens;
-			DROP FUNCTION IF EXISTS test_pause_warmup_message_id_update()`); err != nil {
+		if _, err := f.pool.Exec(context.Background(), fmt.Sprintf(`DROP TRIGGER IF EXISTS %s ON warmup_tokens;
+			DROP FUNCTION IF EXISTS %s()`, triggerName, functionName)); err != nil {
 			t.Errorf("drop update pause trigger: %v", err)
 		}
 	})
 
 	start := make(chan struct{})
 	errs := make(chan error, 16)
+	winners := make(chan string, 16)
 	var wg sync.WaitGroup
 	for i := range 16 {
 		wg.Add(1)
@@ -382,14 +388,27 @@ func TestLiveFindDeliveredWarmupTokenConcurrentObserversReturnOnlyTheirOwnMessag
 				errs <- err
 			} else if found != nil && found.SentMessageID != messageID {
 				errs <- errors.New("observer received a token confirmed by the competing message id")
+			} else if found != nil {
+				winners <- messageID
 			}
 		}()
 	}
 	close(start)
 	wg.Wait()
 	close(errs)
+	close(winners)
 	for err := range errs {
 		t.Fatal(err)
+	}
+	if len(winners) == 0 {
+		t.Fatal("no observer won the token")
+	}
+	var stored string
+	if err := f.pool.QueryRow(ctx, `SELECT sent_message_id FROM warmup_tokens WHERE token=$1`, token).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "observer-a@test.local" && stored != "observer-b@test.local" {
+		t.Fatalf("persisted winner=%q", stored)
 	}
 }
 

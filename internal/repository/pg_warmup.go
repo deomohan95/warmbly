@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 )
 
 // WarmupPool represents a warmup pool
@@ -1851,6 +1852,9 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 	if err != nil {
 		return nil, err
 	}
+	if stored == "" {
+		return nil, ErrWarmupDeliveryPending
+	}
 	confirmed, ok := normalizeMessageID(stored)
 	if !ok || confirmed != messageID {
 		return nil, nil
@@ -1861,17 +1865,16 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 
 func normalizeMessageID(value string) (string, bool) {
 	value = strings.TrimSpace(value)
-	if strings.HasPrefix(value, "<") || strings.HasSuffix(value, ">") {
-		if !strings.HasPrefix(value, "<") || !strings.HasSuffix(value, ">") || strings.Count(value, "<") != 1 || strings.Count(value, ">") != 1 {
-			return "", false
-		}
-		value = value[1 : len(value)-1]
-	}
-	if value == "" || strings.HasPrefix(strings.ToLower(value), "no-msgid/") || strings.ContainsAny(value, "<> \t\r\n") {
+	if !mailhdr.ValidMessageID(value) {
 		return "", false
 	}
-	at := strings.LastIndexByte(value, '@')
-	return value, strings.Count(value, "@") == 1 && at > 0 && at < len(value)-1
+	if strings.HasPrefix(value, "<") {
+		value = value[1 : len(value)-1]
+	}
+	if strings.HasPrefix(strings.ToLower(value), "no-msgid/") {
+		return "", false
+	}
+	return value, true
 }
 
 var ErrWarmupDeliveryPending = errors.New("warmup send is awaiting its provider message identifier")
@@ -1913,7 +1916,7 @@ func (r *warmupRepository) IsWarmupDelivery(ctx context.Context, accountID uuid.
 		      AND wt.created_at > NOW() - INTERVAL '2 days'
 		      AND wt.subject <> '' AND lower(btrim(wt.subject)) = lower($4)
 		      AND lower(ea.email) = lower($3)
-		  ), 1 = (
+		  ), (1 = (
 		    SELECT COUNT(*) FROM warmup_tokens wt
 		    JOIN email_accounts ea ON ea.id = wt.sender_account_id
 		    JOIN tasks t ON t.id = wt.task_id
@@ -1933,6 +1936,14 @@ func (r *warmupRepository) IsWarmupDelivery(ctx context.Context, accountID uuid.
 		      AND wt.sent_message_id = '' AND wt.consumed_at IS NULL
 		      AND wt.created_at > NOW() - INTERVAL '30 minutes'
 		      AND t.status IN ('active', 'completed')
+		  )) AND 2 > (
+		    SELECT COUNT(*) FROM warmup_tokens wt
+		    JOIN email_accounts ea ON ea.id = wt.sender_account_id
+		    WHERE wt.recipient_account_id = $1 AND $3 <> '' AND $4 <> ''
+		      AND wt.consumed_at IS NULL AND wt.expires_at > NOW()
+		      AND wt.created_at > NOW() - INTERVAL '2 days'
+		      AND lower(btrim(wt.subject)) = lower($4)
+		      AND lower(ea.email) = lower($3)
 		  )`
 	// One snapshot ensures a send confirmation cannot fall between known and pending checks.
 	var known, pending bool
@@ -1997,7 +2008,7 @@ func (r *warmupRepository) RecordWarmupThreadMessage(ctx context.Context, accoun
 func normalizeMessageIDs(ids []string) []string {
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if id = strings.Trim(strings.TrimSpace(id), "<>"); id != "" {
+		if id, ok := normalizeMessageID(id); ok {
 			out = append(out, id)
 		}
 	}

@@ -354,7 +354,10 @@ func TestLiveAmbiguousWarmupPairRemainsVisibleInUnibox(t *testing.T) {
 	ctx := t.Context()
 	f := newWarmupFixture(t, handle)
 	f.mintToken(t, s.WarmupRepo)
-	f.mintToken(t, s.WarmupRepo)
+	older := f.mintToken(t, s.WarmupRepo)
+	if _, err := handle.Exec(ctx, `UPDATE warmup_tokens SET created_at=NOW()-INTERVAL '40 minutes' WHERE token=$1`, older); err != nil {
+		t.Fatal(err)
+	}
 	e := f.arrival("<ordinary@test.local>", nil)
 
 	if err := s.HandleNewEmail(ctx, e); err != nil {
@@ -375,8 +378,11 @@ func TestLiveMalformedWarmupMessageIDRemainsVisibleInUnibox(t *testing.T) {
 	s, handle := liveWarmupService(t)
 	ctx := t.Context()
 	f := newWarmupFixture(t, handle)
-	f.mintToken(t, s.WarmupRepo)
-	e := f.arrival("<>", nil)
+	s.WarmupRecoveryRepo = repository.NewWarmupRecoveryRepository(handle.Pool)
+	if err := s.WarmupRecoveryRepo.RememberMessage(ctx, f.partner, "<known-recovery@example.test>", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e := f.arrival("<<known-recovery@example.test>>", nil)
 
 	if err := s.HandleNewEmail(ctx, e); err != nil {
 		t.Fatal(err)
@@ -439,25 +445,38 @@ func TestLiveWarmupPairWaitsForTheSendResultBeforeVerification(t *testing.T) {
 	ctx := context.Background()
 	f := newWarmupFixture(t, handle)
 	token := f.mintToken(t, s.WarmupRepo)
+	if _, err := handle.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version,subject,max_turns)VALUES($1,1,$2,1)`, f.task, f.subject); err != nil {
+		t.Fatal(err)
+	}
 	e := f.arrival(f.sentMsgID, nil)
 
 	// No HandleEmailSent yet: sent_message_id is still empty.
-	if handled, err := s.handleUnmarkedWarmupEmail(ctx, e); err != nil || handled {
-		t.Fatalf("unconfirmed pair resolved: handled=%t err=%v", handled, err)
+	if err := s.HandleNewEmail(ctx, e); err != nil {
+		t.Fatal(err)
 	}
 	stored, err := s.WarmupRepo.FindWarmupToken(ctx, token)
 	if err != nil || stored == nil || stored.ConsumedAt != nil {
 		t.Fatalf("unconfirmed token changed: %+v (err %v)", stored, err)
 	}
+	var pending int
+	if err := handle.QueryRow(ctx, `SELECT COUNT(*) FROM unibox_pending_emails WHERE id=$1`, e.Message.ID).Scan(&pending); err != nil || pending != 1 {
+		t.Fatalf("unconfirmed arrival pending=%d err=%v", pending, err)
+	}
 	if err := s.HandleEmailSent(ctx, models.SendEmailResult{TaskID: f.task, Success: true, MessageID: f.sentMsgID}); err != nil {
 		t.Fatal(err)
 	}
-	if handled, err := s.handleUnmarkedWarmupEmail(ctx, e); err != nil || !handled {
-		t.Fatalf("confirmed pair did not resolve: handled=%t err=%v", handled, err)
+	if _, err := handle.Exec(ctx, `UPDATE unibox_pending_emails SET retry_at=NOW() WHERE id=$1`, e.Message.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.retryPendingWarmupVerification(ctx); err != nil {
+		t.Fatal(err)
 	}
 	stored, err = s.WarmupRepo.FindWarmupToken(ctx, token)
 	if err != nil || stored == nil || stored.ConsumedAt == nil {
 		t.Errorf("confirmed token should be consumed: %+v (err %v)", stored, err)
+	}
+	if err := handle.QueryRow(ctx, `SELECT COUNT(*) FROM unibox_pending_emails WHERE id=$1`, e.Message.ID).Scan(&pending); err != nil || pending != 0 {
+		t.Fatalf("confirmed arrival pending=%d err=%v", pending, err)
 	}
 }
 

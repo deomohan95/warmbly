@@ -14,6 +14,7 @@ import (
 	"github.com/warmbly/warmbly/internal/app/cipher"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 )
 
 const maxArgumentsBytes = 256 << 10
@@ -85,7 +86,11 @@ func (s *Service) Execute(ctx context.Context, mailboxID uuid.UUID, in models.Co
 		return nil, xerr
 	}
 	if in.Operation == models.ComposioMailMatchWarmup {
-		token, ok, err := s.warmup.MatchArrival(ctx, mailboxID, stringValue(arguments["sender"]), stringValue(arguments["message_id"]), stringValue(arguments["subject"]))
+		messageID := stringValue(arguments["message_id"])
+		if !mailhdr.ValidMessageID(messageID) {
+			return nil, invalidRequest("A valid observed Message-ID is required.")
+		}
+		token, ok, err := s.warmup.MatchArrival(ctx, mailboxID, stringValue(arguments["sender"]), messageID, stringValue(arguments["subject"]))
 		if err != nil {
 			return nil, errx.InternalError()
 		}

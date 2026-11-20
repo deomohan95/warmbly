@@ -25,6 +25,7 @@ type composioClientStub struct {
 	calls    []composioCall
 	response *models.ComposioMailResponse
 	err      error
+	matchErr error
 	searches []map[string]any
 	match    func(map[string]any) string
 }
@@ -40,6 +41,9 @@ func (c *composioClientStub) SearchWarmup(_ context.Context, _ uuid.UUID, argume
 }
 
 func (c *composioClientStub) MatchWarmup(_ context.Context, _ uuid.UUID, arguments map[string]any) (string, error) {
+	if c.matchErr != nil {
+		return "", c.matchErr
+	}
 	if c.err != nil {
 		return "", c.err
 	}
@@ -198,5 +202,21 @@ func TestComposioPollErrorsDoNotAdvanceTheWindow(t *testing.T) {
 	}
 	if got := composioPollBackoff(client.err, 3); got != 17*time.Second {
 		t.Fatalf("rate-limit backoff = %v", got)
+	}
+}
+
+func TestComposioPendingMatchFailsThePollForRetry(t *testing.T) {
+	client := &composioClientStub{
+		response: &models.ComposioMailResponse{Data: json.RawMessage(`{"messages":[{"messageId":"gmail-1","payload":{"headers":[{"name":"Message-ID","value":"<warm@example.test>"},{"name":"From","value":"partner@example.test"},{"name":"Subject","value":"hello"}]}}]}`)},
+		matchErr: repository.ErrWarmupDeliveryPending,
+	}
+	messages := &durableTestMap{recoveryMessageMap: recoveryMessageMap{data: map[string]repository.EmailMessageData{}}, pending: map[string]*repository.PendingArrival{}}
+	mail := &WMail{ID: uuid.New(), EmailType: models.InboxProviderGoogle, ComposioData: &ComposioData{Client: client}, EmailMessageMapRepository: messages}
+	since := time.Now().Add(-time.Minute)
+	if err := mail.PollComposioWarmup(t.Context(), since); !errors.Is(err, repository.ErrWarmupDeliveryPending) {
+		t.Fatalf("pending match error=%v", err)
+	}
+	if len(client.searches) != 1 || len(messages.pending) != 0 {
+		t.Fatalf("searches=%d pending=%d", len(client.searches), len(messages.pending))
 	}
 }
