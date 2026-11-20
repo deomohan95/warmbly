@@ -1701,7 +1701,7 @@ func (r *warmupRepository) acceptReceipt(ctx context.Context, q interface {
 	var lineage, awaitingSend, retired, settled bool
 	if err = q.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM warmup_tasks WHERE task_id=$1 AND lineage_version=1),
 		EXISTS(SELECT 1 FROM warmup_tasks w JOIN tasks sent ON sent.id=w.task_id
-		WHERE w.task_id=$1 AND w.lineage_version=1 AND (sent.status<>'completed' OR ($2='' AND $4::uuid<>$3::uuid))),
+		WHERE w.task_id=$1 AND w.lineage_version=1 AND (sent.status<>'completed' OR COALESCE(sent.send_result_state,'')<>'sent' OR ($2='' AND $4::uuid<>$3::uuid))),
 		EXISTS(SELECT 1 FROM warmup_tokens WHERE token=$3 AND sent_retired_at IS NOT NULL)
 		OR EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND warmup_send_retired_at IS NOT NULL),
 		EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND status IN ('failed','cancelled'))`, token.TaskID, token.SentMessageID, token.Token, proof.Token).Scan(&lineage, &awaitingSend, &retired, &settled); err != nil {
@@ -1797,9 +1797,13 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 	if messageID == "" && (senderAddress == "" || subject == "") {
 		return nil, nil
 	}
+	if messageID != "" && !realMessageID(messageID) {
+		return nil, nil
+	}
 
 	const matchesMessageID = `($2 <> '' AND wt.sent_message_id <> '' AND btrim(wt.sent_message_id, '<>') = $2)`
-	query := `SELECT ` + warmupTokenColumns + `
+	query := `WITH candidates AS (
+		SELECT wt.*, ` + matchesMessageID + ` AS exact
 		FROM warmup_tokens wt
 		WHERE wt.recipient_account_id = $1
 		  AND wt.consumed_at IS NULL
@@ -1818,17 +1822,43 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 		      )
 		    )
 		  )
-		ORDER BY ` + matchesMessageID + ` DESC, wt.created_at DESC
+	)
+	SELECT ` + warmupTokenColumns + ` FROM candidates wt
+		WHERE wt.exact OR (SELECT COUNT(*) FROM candidates WHERE NOT exact) = 1
+		ORDER BY wt.exact DESC, wt.created_at DESC
 		LIMIT 1`
 	token, err := scanWarmupToken(resultDB(ctx, r.db).QueryRow(ctx, query, recipientAccountID, messageID, senderAddress, subject))
 	if err != nil || token == nil || token.SentMessageID != "" || messageID == "" {
 		return token, err
 	}
-	if err := r.RecordWarmupTokenDelivery(ctx, token.TaskID, messageID); err != nil {
+	var stored string
+	err = resultDB(ctx, r.db).QueryRow(ctx, `UPDATE warmup_tokens wt SET sent_message_id=$2
+		WHERE wt.token=$1 AND wt.sent_message_id='' AND wt.consumed_at IS NULL
+		  AND wt.expires_at>NOW() AND wt.sent_retired_at IS NULL
+		  AND EXISTS(SELECT 1 FROM tasks sent JOIN warmup_tasks w ON w.task_id=sent.id
+		      WHERE sent.id=wt.task_id AND w.lineage_version=1 AND sent.status='completed'
+		        AND sent.send_result_state='sent' AND sent.warmup_send_retired_at IS NULL)
+		RETURNING sent_message_id`, token.Token, messageID).Scan(&stored)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = resultDB(ctx, r.db).QueryRow(ctx, `SELECT COALESCE(sent_message_id,'') FROM warmup_tokens WHERE token=$1`, token.Token).Scan(&stored)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	token.SentMessageID = messageID
+	token.SentMessageID = stored
 	return token, nil
+}
+
+func realMessageID(value string) bool {
+	value = strings.Trim(strings.TrimSpace(value), "<>")
+	if value == "" || strings.HasPrefix(strings.ToLower(value), "no-msgid/") || strings.ContainsAny(value, " \t\r\n") {
+		return false
+	}
+	at := strings.LastIndexByte(value, '@')
+	return strings.Count(value, "@") == 1 && at > 0 && at < len(value)-1
 }
 
 var ErrWarmupDeliveryPending = errors.New("warmup send is awaiting its provider message identifier")

@@ -319,6 +319,9 @@ func TestLiveWarmupReceiptExactTokenConfirmsCompletedSendWithoutProviderMessageI
 	f, _ := lineageFixture(t)
 	ctx := t.Context()
 	token := uuid.New()
+	if _, err := f.pool.Exec(ctx, `UPDATE tasks SET send_result_state='sent' WHERE id=$1`, f.task); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version)VALUES($1,1)`, f.task); err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +336,30 @@ func TestLiveWarmupReceiptExactTokenConfirmsCompletedSendWithoutProviderMessageI
 		func(*models.WarmupToken) error { accepted = true; return nil })
 	if err != nil || !matched || !accepted {
 		t.Fatalf("completed token proof: matched=%t accepted=%t err=%v", matched, accepted, err)
+	}
+}
+
+func TestLiveWarmupReceiptExactTokenWaitsForProviderSuccess(t *testing.T) {
+	f, _ := lineageFixture(t)
+	ctx := t.Context()
+	token := uuid.New()
+	if _, err := f.pool.Exec(ctx, `UPDATE tasks SET send_result_state='unknown' WHERE id=$1`, f.task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version)VALUES($1,1)`, f.task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tokens(token,task_id,sender_account_id,recipient_account_id,sent_message_id)
+		VALUES($1,$2,$3,$4,'')`, token, f.task, f.sender, f.recipient); err != nil {
+		t.Fatal(err)
+	}
+
+	accepted := false
+	matched, err := f.warmup.(WarmupReceiptProcessor).ProcessWarmupReceipt(ctx, token, f.recipient,
+		WarmupReceiptProof{Token: token, SenderAddress: f.senderTo, MessageID: "<received-before-send@test.local>"},
+		func(*models.WarmupToken) error { accepted = true; return nil })
+	if !errors.Is(err, ErrWarmupDeliveryPending) || matched || accepted {
+		t.Fatalf("unconfirmed token proof: matched=%t accepted=%t err=%v", matched, accepted, err)
 	}
 }
 

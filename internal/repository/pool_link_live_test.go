@@ -255,8 +255,49 @@ func TestLiveFindDeliveredWarmupTokenRecordsTheRecipientsMessageID(t *testing.T)
 	ctx := t.Context()
 	const messageID = "recipient-stamped@test.local"
 	token := f.token(t, "", "Following up", false)
+	sibling := uuid.New()
+	if _, err := f.pool.Exec(ctx, `UPDATE tasks SET send_result_state='sent' WHERE id=$1`, f.task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version)VALUES($1,1)`, f.task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tokens(token,task_id,sender_account_id,recipient_account_id,subject)
+		VALUES($1,$2,$3,$3,'Different subject')`, sibling, f.task, f.sender); err != nil {
+		t.Fatal(err)
+	}
 
 	found, err := f.warmup.FindDeliveredWarmupToken(ctx, f.recipient, f.senderTo, messageID, "Following up")
+	if err != nil || found == nil || found.Token != token {
+		t.Fatalf("pair match: token=%+v err=%v", found, err)
+	}
+	var stored, siblingStored string
+	if err := f.pool.QueryRow(ctx, `SELECT sent_message_id FROM warmup_tokens WHERE token=$1`, token).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != messageID {
+		t.Fatalf("sent message id=%q, want %q", stored, messageID)
+	}
+	if err := f.pool.QueryRow(ctx, `SELECT sent_message_id FROM warmup_tokens WHERE token=$1`, sibling).Scan(&siblingStored); err != nil {
+		t.Fatal(err)
+	}
+	if siblingStored != "" {
+		t.Fatalf("sibling token acquired message id %q", siblingStored)
+	}
+}
+
+func TestLiveFindDeliveredWarmupTokenDoesNotRecordBeforeProviderSuccess(t *testing.T) {
+	f := newPoolLinkFixture(t)
+	ctx := t.Context()
+	token := f.token(t, "", "Following up", false)
+	if _, err := f.pool.Exec(ctx, `UPDATE tasks SET send_result_state='unknown' WHERE id=$1`, f.task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version)VALUES($1,1)`, f.task); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := f.warmup.FindDeliveredWarmupToken(ctx, f.recipient, f.senderTo, "early@test.local", "Following up")
 	if err != nil || found == nil || found.Token != token {
 		t.Fatalf("pair match: token=%+v err=%v", found, err)
 	}
@@ -264,8 +305,64 @@ func TestLiveFindDeliveredWarmupTokenRecordsTheRecipientsMessageID(t *testing.T)
 	if err := f.pool.QueryRow(ctx, `SELECT sent_message_id FROM warmup_tokens WHERE token=$1`, token).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored != messageID {
-		t.Fatalf("sent message id=%q, want %q", stored, messageID)
+	if stored != "" {
+		t.Fatalf("unconfirmed send acquired message id %q", stored)
+	}
+}
+
+func TestLiveFindDeliveredWarmupTokenRejectsSyntheticAndMalformedMessageIDs(t *testing.T) {
+	for _, messageID := range []string{"no-msgid/INBOX/1/9", "not-a-message-id", "two@@example.test"} {
+		t.Run(messageID, func(t *testing.T) {
+			f := newPoolLinkFixture(t)
+			ctx := t.Context()
+			token := f.token(t, "", "Following up", false)
+			if _, err := f.pool.Exec(ctx, `UPDATE tasks SET send_result_state='sent' WHERE id=$1`, f.task); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version)VALUES($1,1)`, f.task); err != nil {
+				t.Fatal(err)
+			}
+
+			found, err := f.warmup.FindDeliveredWarmupToken(ctx, f.recipient, f.senderTo, messageID, "Following up")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if found != nil {
+				t.Fatalf("invalid message id resolved token %+v", found)
+			}
+			var stored string
+			if err := f.pool.QueryRow(ctx, `SELECT sent_message_id FROM warmup_tokens WHERE token=$1`, token).Scan(&stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored != "" {
+				t.Fatalf("invalid message id was recorded as %q", stored)
+			}
+		})
+	}
+}
+
+func TestLiveFindDeliveredWarmupTokenRefusesAmbiguousSubjectFallback(t *testing.T) {
+	f := newPoolLinkFixture(t)
+	ctx := t.Context()
+	first := f.token(t, "", "Repeated subject", false)
+	second := f.token(t, "", "Repeated subject", false)
+	if _, err := f.pool.Exec(ctx, `UPDATE tasks SET send_result_state='sent' WHERE id=$1`, f.task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version)VALUES($1,1)`, f.task); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := f.warmup.FindDeliveredWarmupToken(ctx, f.recipient, f.senderTo, "ambiguous@test.local", "Repeated subject")
+	if err != nil || found != nil {
+		t.Fatalf("ambiguous pair match: token=%+v err=%v", found, err)
+	}
+	var stamped int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM warmup_tokens WHERE token IN($1,$2) AND sent_message_id<>''`, first, second).Scan(&stamped); err != nil {
+		t.Fatal(err)
+	}
+	if stamped != 0 {
+		t.Fatalf("ambiguous match stamped %d tokens", stamped)
 	}
 }
 
