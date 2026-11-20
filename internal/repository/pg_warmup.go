@@ -1820,7 +1820,15 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 		  )
 		ORDER BY ` + matchesMessageID + ` DESC, wt.created_at DESC
 		LIMIT 1`
-	return scanWarmupToken(resultDB(ctx, r.db).QueryRow(ctx, query, recipientAccountID, messageID, senderAddress, subject))
+	token, err := scanWarmupToken(resultDB(ctx, r.db).QueryRow(ctx, query, recipientAccountID, messageID, senderAddress, subject))
+	if err != nil || token == nil || token.SentMessageID != "" || messageID == "" {
+		return token, err
+	}
+	if err := r.RecordWarmupTokenDelivery(ctx, token.TaskID, messageID); err != nil {
+		return nil, err
+	}
+	token.SentMessageID = messageID
+	return token, nil
 }
 
 var ErrWarmupDeliveryPending = errors.New("warmup send is awaiting its provider message identifier")

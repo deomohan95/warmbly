@@ -250,6 +250,25 @@ func TestLivePoolLinkWarmupThreadReplyByAncestry(t *testing.T) {
 	}
 }
 
+func TestLiveFindDeliveredWarmupTokenRecordsTheRecipientsMessageID(t *testing.T) {
+	f := newPoolLinkFixture(t)
+	ctx := t.Context()
+	const messageID = "recipient-stamped@test.local"
+	token := f.token(t, "", "Following up", false)
+
+	found, err := f.warmup.FindDeliveredWarmupToken(ctx, f.recipient, f.senderTo, messageID, "Following up")
+	if err != nil || found == nil || found.Token != token {
+		t.Fatalf("pair match: token=%+v err=%v", found, err)
+	}
+	var stored string
+	if err := f.pool.QueryRow(ctx, `SELECT sent_message_id FROM warmup_tokens WHERE token=$1`, token).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != messageID {
+		t.Fatalf("sent message id=%q, want %q", stored, messageID)
+	}
+}
+
 // An approved code the instance never came back for must not keep a usable
 // bearer token in plaintext once it expires.
 func TestLivePoolLinkExpiredCodeLosesItsToken(t *testing.T) {
