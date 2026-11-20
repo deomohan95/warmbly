@@ -88,7 +88,7 @@ func parseOne(s string) (*mail.Address, bool) {
 // printable ASCII with one @ and no whitespace, comma, or embedded brackets.
 func ValidMessageID(s string) bool {
 	for i := 0; i < len(s); i++ {
-		if c := s[i]; c < ' ' || c == 0x7f {
+		if c := s[i]; c < ' ' || c > '~' {
 			return false
 		}
 	}
@@ -105,7 +105,23 @@ func ValidMessageID(s string) bool {
 		}
 	}
 	local, domain, ok := strings.Cut(id, "@")
-	return ok && !strings.Contains(domain, "@") && validMessageIDAtom(local) && validMessageIDAtom(domain)
+	return ok && !strings.Contains(domain, "@") && validMessageIDAtom(local) && validMessageIDDomain(domain)
+}
+
+func validMessageIDDomain(s string) bool {
+	if !strings.HasPrefix(s, "[") || !strings.HasSuffix(s, "]") {
+		return validMessageIDAtom(s)
+	}
+	literal := s[1 : len(s)-1]
+	if literal == "" {
+		return false
+	}
+	for i := 0; i < len(literal); i++ {
+		if c := literal[i]; c < '!' || c > '~' || c == '[' || c == ']' || c == '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 func validMessageIDAtom(s string) bool {

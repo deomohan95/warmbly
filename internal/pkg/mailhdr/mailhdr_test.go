@@ -50,12 +50,12 @@ func TestValidAddress(t *testing.T) {
 }
 
 func TestValidMessageID(t *testing.T) {
-	for _, s := range []string{"<abc@example.com>", "abc@example.com", "<CAF+x=y_z@mail.gmail.com>"} {
+	for _, s := range []string{"<abc@example.com>", "abc@example.com", "<CAF+x=y_z@mail.gmail.com>", "<receipt@[192.0.2.1]>", "receipt@[IPv6:2001:db8::1]"} {
 		if !ValidMessageID(s) {
 			t.Errorf("ValidMessageID(%q) = false", s)
 		}
 	}
-	for _, s := range []string{"", "nope", "<>", "<a@b>\r\nBcc: x@y.com", "<a b@c>", "<a@b><c@d>", "a\tb", "bad,local@example.test", "bad\x01local@example.test", "\vvalid@example.test\f", "a..b@example.test", "a@.example.test", "a@example.test;"} {
+	for _, s := range []string{"", "nope", "<>", "<a@b>\r\nBcc: x@y.com", "<a b@c>", "<a@b><c@d>", "a\tb", "bad,local@example.test", "bad\x01local@example.test", "\vvalid@example.test\f", "a..b@example.test", "a@.example.test", "a@example.test;", "\u0085<known@example.test>", "a@[]", `a@[bad\\literal]`} {
 		if ValidMessageID(s) {
 			t.Errorf("ValidMessageID(%q) = true", s)
 		}

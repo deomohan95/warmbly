@@ -395,30 +395,34 @@ func TestLiveMalformedWarmupMessageIDRemainsVisibleInUnibox(t *testing.T) {
 }
 
 func TestLiveSanitizedMalformedMessageIDDoesNotMatchWarmupCleanup(t *testing.T) {
-	s, handle := liveWarmupService(t)
-	ctx := t.Context()
-	f := newWarmupFixture(t, handle)
-	recovery := repository.NewWarmupRecoveryRepository(handle.Pool)
-	s.WarmupRecoveryRepo = recovery
-	knownID := "<known-warmup@example.test>"
-	if err := recovery.RememberMessage(ctx, f.partner, knownID, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	e := f.arrival("\x00"+knownID, nil)
+	for name, prefix := range map[string]string{"nul": "\x00", "unicode whitespace": "\u0085"} {
+		t.Run(name, func(t *testing.T) {
+			s, handle := liveWarmupService(t)
+			ctx := t.Context()
+			f := newWarmupFixture(t, handle)
+			recovery := repository.NewWarmupRecoveryRepository(handle.Pool)
+			s.WarmupRecoveryRepo = recovery
+			knownID := "<known-warmup@example.test>"
+			if err := recovery.RememberMessage(ctx, f.partner, knownID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			e := f.arrival(prefix+knownID, nil)
 
-	if err := s.HandleNewEmail(ctx, e); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.cleanWarmupCandidate(ctx, *e); err != nil {
-		t.Fatal(err)
-	}
-	var visible int
-	var storedID string
-	if err := handle.QueryRow(ctx, `SELECT COUNT(*),COALESCE(MAX(message_id),'') FROM unibox_emails WHERE id=$1`, e.Message.ID).Scan(&visible, &storedID); err != nil {
-		t.Fatal(err)
-	}
-	if visible != 1 || storedID == knownID || mailhdr.ValidMessageID(storedID) {
-		t.Fatalf("malformed-id cleanup visible=%d stored_id=%q", visible, storedID)
+			if err := s.HandleNewEmail(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.cleanWarmupCandidate(ctx, *e); err != nil {
+				t.Fatal(err)
+			}
+			var visible int
+			var storedID string
+			if err := handle.QueryRow(ctx, `SELECT COUNT(*),COALESCE(MAX(message_id),'') FROM unibox_emails WHERE id=$1`, e.Message.ID).Scan(&visible, &storedID); err != nil {
+				t.Fatal(err)
+			}
+			if visible != 1 || storedID == knownID || mailhdr.ValidMessageID(storedID) {
+				t.Fatalf("malformed-id cleanup visible=%d stored_id=%q", visible, storedID)
+			}
+		})
 	}
 }
 
