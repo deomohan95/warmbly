@@ -53,7 +53,11 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 		log.Warn().Msg("NEW_EMAIL event without a message body, dropping")
 		return nil
 	}
+	messageIDValid := e.Message.MessageID == "" || mailhdr.ValidMessageID(e.Message.MessageID)
 	e.Message.ValidText()
+	if !messageIDValid {
+		e.Message.MessageID = ""
+	}
 	if recorder, ok := s.PlacementRepo.(interface {
 		RecordProbeObservation(context.Context, uuid.UUID, string, string, []string, time.Time) error
 	}); ok && !strings.EqualFold(e.Message.Folder, models.FolderSent) && e.Message.MessageID != "" {
@@ -64,7 +68,10 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 			return fmt.Errorf("record seed observation: %w", err)
 		}
 	}
-	warmupToken := warmupTokenFromMessage(e.Message)
+	warmupToken := ""
+	if messageIDValid {
+		warmupToken = warmupTokenFromMessage(e.Message)
+	}
 	if warmupToken != "" {
 		handled, err := s.handleWarmupEmail(ctx, e, warmupToken)
 		if err != nil {
@@ -74,25 +81,33 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 			return s.fileWarmupOutOfMailbox(ctx, e)
 		}
 	}
-	if handled, err := s.handleUnmarkedWarmupEmail(ctx, e); err != nil {
-		return fmt.Errorf("%w: %w", errWarmupVerification, err)
-	} else if handled {
-		return s.fileWarmupOutOfMailbox(ctx, e)
+	if messageIDValid {
+		if handled, err := s.handleUnmarkedWarmupEmail(ctx, e); err != nil {
+			return fmt.Errorf("%w: %w", errWarmupVerification, err)
+		} else if handled {
+			return s.fileWarmupOutOfMailbox(ctx, e)
+		}
 	}
-	if warmup, err := s.isKnownWarmupEmail(ctx, e); err != nil {
-		return fmt.Errorf("%w: %w", errWarmupVerification, err)
-	} else if warmup {
-		return s.fileWarmupOutOfMailbox(ctx, e)
+	if messageIDValid {
+		if warmup, err := s.isKnownWarmupEmail(ctx, e); err != nil {
+			return fmt.Errorf("%w: %w", errWarmupVerification, err)
+		} else if warmup {
+			return s.fileWarmupOutOfMailbox(ctx, e)
+		}
 	}
-	if reply, err := s.isWarmupThreadReply(ctx, e); err != nil {
-		return fmt.Errorf("%w: %w", errWarmupVerification, err)
-	} else if reply {
-		return s.fileWarmupOutOfMailbox(ctx, e)
+	if messageIDValid {
+		if reply, err := s.isWarmupThreadReply(ctx, e); err != nil {
+			return fmt.Errorf("%w: %w", errWarmupVerification, err)
+		} else if reply {
+			return s.fileWarmupOutOfMailbox(ctx, e)
+		}
 	}
-	if report, err := s.isWarmupReport(ctx, e); err != nil {
-		return fmt.Errorf("%w: %w", errWarmupVerification, err)
-	} else if report {
-		return nil
+	if messageIDValid {
+		if report, err := s.isWarmupReport(ctx, e); err != nil {
+			return fmt.Errorf("%w: %w", errWarmupVerification, err)
+		} else if report {
+			return nil
+		}
 	}
 
 	// A placement test's copies are the seeds' business; the sender's own
@@ -103,7 +118,7 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 		}
 	}
 
-	if s.isExternalWarmup(ctx, e) {
+	if messageIDValid && s.isExternalWarmup(ctx, e) {
 		return nil
 	}
 

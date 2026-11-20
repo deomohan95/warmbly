@@ -227,7 +227,7 @@ func TestComposioPollSkipsMalformedMessageIDAndContinuesPage(t *testing.T) {
 	token := uuid.NewString()
 	client := &composioClientStub{
 		response: &models.ComposioMailResponse{Data: json.RawMessage(`{"messages":[
-			{"messageId":"bad","payload":{"headers":[{"name":"Message-ID","value":"a..b@example.test"},{"name":"From","value":"bad@example.test"},{"name":"Subject","value":"bad"}]}},
+			{"messageId":"bad","payload":{"headers":[{"name":"Message-ID","value":"\u000b<bad@example.test>\u000c"},{"name":"From","value":"bad@example.test"},{"name":"Subject","value":"bad"}]}},
 			{"messageId":"good","payload":{"headers":[{"name":"Message-ID","value":"<good@example.test>"},{"name":"From","value":"partner@example.test"},{"name":"Subject","value":"good"}]}}
 		]}`)},
 		match: func(arguments map[string]any) string { return token },

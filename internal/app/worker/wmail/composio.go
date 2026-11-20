@@ -249,7 +249,12 @@ func normalizeComposioMessages(raw json.RawMessage) ([]*models.EmailMessageData,
 	for _, item := range page.Messages {
 		headers := map[string]string{}
 		for _, header := range item.Payload.Headers {
-			headers[strings.ToLower(strings.TrimSpace(header.Name))] = strings.TrimSpace(header.Value)
+			name := strings.ToLower(strings.TrimSpace(header.Name))
+			value := header.Value
+			if name != "message-id" {
+				value = strings.TrimSpace(value)
+			}
+			headers[name] = value
 		}
 		providerID := strings.TrimSpace(item.MessageID)
 		if providerID == "" {

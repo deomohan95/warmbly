@@ -1851,7 +1851,6 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 			wt.consumed_at IS NULL AND wt.expires_at>NOW() AND wt.sent_retired_at IS NULL
 			AND sent.status NOT IN ('failed','cancelled') AND sent.warmup_send_retired_at IS NULL
 			AND sent.send_result_state IS DISTINCT FROM 'failed'
-			AND EXISTS(SELECT 1 FROM warmup_tasks w WHERE w.task_id=wt.task_id AND w.lineage_version=1)
 			FROM warmup_tokens wt JOIN tasks sent ON sent.id=wt.task_id WHERE wt.token=$1`, token.Token).Scan(&stored, &pending)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {

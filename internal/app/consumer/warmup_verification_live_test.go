@@ -282,7 +282,7 @@ func TestLiveWarmupLineageArrivalOfASettledSendIsNotHeld(t *testing.T) {
 			if _, err := handle.Exec(ctx, `UPDATE tasks SET status=$2::task_status WHERE id=$1`, f.task, status); err != nil {
 				t.Fatal(err)
 			}
-			e := f.arrival("<[EMAIL]>", []string{config.WarmupVerifyHeader + ":" + token.String()})
+			e := f.arrival("<settled@example.test>", []string{config.WarmupVerifyHeader + ":" + token.String()})
 			if err := s.HandleNewEmail(ctx, e); err != nil {
 				t.Fatal(err)
 			}
@@ -382,7 +382,7 @@ func TestLiveMalformedWarmupMessageIDRemainsVisibleInUnibox(t *testing.T) {
 	if err := s.WarmupRecoveryRepo.RememberMessage(ctx, f.partner, "<known-recovery@example.test>", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	e := f.arrival("<<known-recovery@example.test>>", nil)
+	e := f.arrival("\x00<known-recovery@example.test>", nil)
 
 	if err := s.HandleNewEmail(ctx, e); err != nil {
 		t.Fatal(err)
@@ -441,12 +441,25 @@ func TestLiveWarmupVerifiesByDeliveredMessageIDWhenTheHeaderIsStripped(t *testin
 // A pair/subject candidate is not send evidence. It resolves only after the
 // worker's durable send result supplies the provider Message-ID.
 func TestLiveWarmupPairWaitsForTheSendResultBeforeVerification(t *testing.T) {
+	for _, lineage := range []bool{false, true} {
+		name := "legacy"
+		if lineage {
+			name = "version-1"
+		}
+		t.Run(name, func(t *testing.T) { testLiveWarmupPairReplay(t, lineage) })
+	}
+}
+
+func testLiveWarmupPairReplay(t *testing.T, lineage bool) {
+	t.Helper()
 	s, handle := liveWarmupService(t)
 	ctx := context.Background()
 	f := newWarmupFixture(t, handle)
 	token := f.mintToken(t, s.WarmupRepo)
-	if _, err := handle.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version,subject,max_turns)VALUES($1,1,$2,1)`, f.task, f.subject); err != nil {
-		t.Fatal(err)
+	if lineage {
+		if _, err := handle.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version,subject,max_turns)VALUES($1,1,$2,1)`, f.task, f.subject); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e := f.arrival(f.sentMsgID, nil)
 
