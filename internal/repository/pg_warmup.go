@@ -1792,7 +1792,6 @@ func (r *warmupRepository) RecordWarmupTokenDelivery(ctx context.Context, taskID
 // between two pool members could claim a pending token and vanish from the
 // recipient's unibox.
 func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipientAccountID uuid.UUID, senderAddress, messageID, subject string) (*models.WarmupToken, error) {
-	messageID = strings.TrimSpace(messageID)
 	senderAddress = strings.TrimSpace(senderAddress)
 	subject = strings.TrimSpace(subject)
 	if messageID == "" && (senderAddress == "" || subject == "") {
@@ -1812,6 +1811,9 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 		WHERE wt.recipient_account_id = $1
 		  AND wt.consumed_at IS NULL
 		  AND wt.expires_at > NOW()
+		  AND wt.sent_retired_at IS NULL
+		  AND EXISTS(SELECT 1 FROM tasks state WHERE state.id=wt.task_id
+		      AND state.status NOT IN ('failed','cancelled') AND state.warmup_send_retired_at IS NULL)
 		  AND (
 		    ` + matchesMessageID + `
 		    OR (
@@ -1836,6 +1838,7 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 		return token, err
 	}
 	var stored string
+	var pending bool
 	err = resultDB(ctx, r.db).QueryRow(ctx, `UPDATE warmup_tokens wt SET sent_message_id=$2
 		WHERE wt.token=$1 AND wt.sent_message_id='' AND wt.consumed_at IS NULL
 		  AND wt.expires_at>NOW() AND wt.sent_retired_at IS NULL
@@ -1844,7 +1847,12 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 		        AND sent.send_result_state='sent' AND sent.warmup_send_retired_at IS NULL)
 		RETURNING sent_message_id`, token.Token, messageID).Scan(&stored)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = resultDB(ctx, r.db).QueryRow(ctx, `SELECT COALESCE(sent_message_id,'') FROM warmup_tokens WHERE token=$1`, token.Token).Scan(&stored)
+		err = resultDB(ctx, r.db).QueryRow(ctx, `SELECT COALESCE(wt.sent_message_id,''),
+			wt.consumed_at IS NULL AND wt.expires_at>NOW() AND wt.sent_retired_at IS NULL
+			AND sent.status NOT IN ('failed','cancelled') AND sent.warmup_send_retired_at IS NULL
+			AND sent.send_result_state IS DISTINCT FROM 'failed'
+			AND EXISTS(SELECT 1 FROM warmup_tasks w WHERE w.task_id=wt.task_id AND w.lineage_version=1)
+			FROM warmup_tokens wt JOIN tasks sent ON sent.id=wt.task_id WHERE wt.token=$1`, token.Token).Scan(&stored, &pending)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -1853,7 +1861,10 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 		return nil, err
 	}
 	if stored == "" {
-		return nil, ErrWarmupDeliveryPending
+		if pending {
+			return nil, ErrWarmupDeliveryPending
+		}
+		return nil, nil
 	}
 	confirmed, ok := normalizeMessageID(stored)
 	if !ok || confirmed != messageID {
@@ -1864,10 +1875,10 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 }
 
 func normalizeMessageID(value string) (string, bool) {
-	value = strings.TrimSpace(value)
 	if !mailhdr.ValidMessageID(value) {
 		return "", false
 	}
+	value = strings.TrimSpace(value)
 	if strings.HasPrefix(value, "<") {
 		value = value[1 : len(value)-1]
 	}
@@ -1881,7 +1892,6 @@ var ErrWarmupDeliveryPending = errors.New("warmup send is awaiting its provider 
 
 // IsWarmupDelivery recognizes either mailbox's copy without consuming a token or repeating engagement.
 func (r *warmupRepository) IsWarmupDelivery(ctx context.Context, accountID uuid.UUID, senderAddress, messageID, subject string) (bool, error) {
-	messageID = strings.TrimSpace(messageID)
 	senderAddress = strings.TrimSpace(senderAddress)
 	subject = strings.TrimSpace(subject)
 	if messageID == "" && (senderAddress == "" || subject == "") {
@@ -1911,8 +1921,11 @@ func (r *warmupRepository) IsWarmupDelivery(ctx context.Context, accountID uuid.
 		  ) OR 1 = (
 		    SELECT COUNT(*) FROM warmup_tokens wt
 		    JOIN email_accounts ea ON ea.id = wt.sender_account_id
+		    JOIN tasks t ON t.id = wt.task_id
 		    WHERE wt.recipient_account_id = $1 AND $3 <> '' AND $4 <> ''
 		      AND ($2 = '' OR wt.sent_message_id = '')
+		      AND wt.sent_retired_at IS NULL AND t.warmup_send_retired_at IS NULL
+		      AND t.status NOT IN ('failed','cancelled')
 		      AND wt.created_at > NOW() - INTERVAL '2 days'
 		      AND wt.subject <> '' AND lower(btrim(wt.subject)) = lower($4)
 		      AND lower(ea.email) = lower($3)
@@ -1923,6 +1936,7 @@ func (r *warmupRepository) IsWarmupDelivery(ctx context.Context, accountID uuid.
 		    WHERE wt.sender_account_id = $1 AND $3 <> '' AND $4 <> ''
 		      AND lower(ea.email) = lower($3) AND lower(btrim(wt.subject)) = lower($4)
 		      AND wt.sent_message_id = '' AND wt.expires_at > NOW()
+		      AND wt.sent_retired_at IS NULL AND t.warmup_send_retired_at IS NULL
 		      AND t.status IN ('active', 'completed', 'dead_lettered')
 		  ) OR 1 = (
 		    -- A live arrival from the sender of a send not yet confirmed: its
@@ -1934,13 +1948,17 @@ func (r *warmupRepository) IsWarmupDelivery(ctx context.Context, accountID uuid.
 		    WHERE wt.recipient_account_id = $1 AND $3 <> '' AND $4 <> ''
 		      AND lower(ea.email) = lower($3)
 		      AND wt.sent_message_id = '' AND wt.consumed_at IS NULL
+		      AND wt.sent_retired_at IS NULL AND t.warmup_send_retired_at IS NULL
 		      AND wt.created_at > NOW() - INTERVAL '30 minutes'
 		      AND t.status IN ('active', 'completed')
 		  )) AND 2 > (
 		    SELECT COUNT(*) FROM warmup_tokens wt
 		    JOIN email_accounts ea ON ea.id = wt.sender_account_id
+		    JOIN tasks t ON t.id = wt.task_id
 		    WHERE wt.recipient_account_id = $1 AND $3 <> '' AND $4 <> ''
 		      AND wt.consumed_at IS NULL AND wt.expires_at > NOW()
+		      AND wt.sent_retired_at IS NULL AND t.warmup_send_retired_at IS NULL
+		      AND t.status NOT IN ('failed','cancelled')
 		      AND wt.created_at > NOW() - INTERVAL '2 days'
 		      AND lower(btrim(wt.subject)) = lower($4)
 		      AND lower(ea.email) = lower($3)

@@ -85,6 +85,8 @@ func TestLiveWarmupRecoverySurvivesMailboxReplacement(t *testing.T) {
 		{"unmatched opening bracket", replacement, "", "<receipt@example.test", false},
 		{"repeated brackets", replacement, "", "<<receipt@example.test>>", false},
 		{"empty brackets", replacement, "", "<>", false},
+		{"wrapped controls", replacement, "", "\vreceipt@example.test\f", false},
+		{"double dot", replacement, "", "receipt..copy@example.test", false},
 		{"another workspace", foreign, token.String(), "<receipt@example.test>", false},
 		{"another address", neighbor, token.String(), "<receipt@example.test>", false},
 		{"case-sensitive message ID", replacement, "", "<Receipt@example.test>", false},

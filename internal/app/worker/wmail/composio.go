@@ -15,6 +15,7 @@ import (
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/errx"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -162,7 +163,7 @@ func (w *WMail) PollComposioWarmup(ctx context.Context, since time.Time) error {
 			return err
 		}
 		for _, msg := range messages {
-			if msg.GmailID == "" || msg.MessageID == "" || len(msg.From) == 0 || strings.TrimSpace(msg.Subject) == "" {
+			if msg.GmailID == "" || !mailhdr.ValidMessageID(msg.MessageID) || len(msg.From) == 0 || strings.TrimSpace(msg.Subject) == "" {
 				continue
 			}
 			known, err := w.EmailMessageMapRepository.Get(ctx, w.UserID, w.ID, msg.GmailID)

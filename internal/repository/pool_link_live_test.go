@@ -314,7 +314,7 @@ func TestLiveFindDeliveredWarmupTokenDoesNotRecordBeforeProviderSuccess(t *testi
 }
 
 func TestLiveFindDeliveredWarmupTokenRejectsSyntheticAndMalformedMessageIDs(t *testing.T) {
-	for _, messageID := range []string{"no-msgid/INBOX/1/9", "not-a-message-id", "two@@example.test", "<broken@example.test", "broken@example.test>", "<<broken@example.test>>", "<>", "bad,local@example.test", "bad\x01local@example.test"} {
+	for _, messageID := range []string{"no-msgid/INBOX/1/9", "not-a-message-id", "two@@example.test", "<broken@example.test", "broken@example.test>", "<<broken@example.test>>", "<>", "bad,local@example.test", "bad\x01local@example.test", "\vvalid@example.test\f", "a..b@example.test"} {
 		t.Run(messageID, func(t *testing.T) {
 			f := newPoolLinkFixture(t)
 			ctx := t.Context()
@@ -339,6 +339,31 @@ func TestLiveFindDeliveredWarmupTokenRejectsSyntheticAndMalformedMessageIDs(t *t
 			}
 			if stored != "" {
 				t.Fatalf("invalid message id was recorded as %q", stored)
+			}
+		})
+	}
+}
+
+func TestLiveFindDeliveredWarmupTokenDoesNotWaitForTerminalOrRetiredSend(t *testing.T) {
+	for _, state := range []string{"failed", "retired"} {
+		t.Run(state, func(t *testing.T) {
+			f := newPoolLinkFixture(t)
+			ctx := t.Context()
+			token := f.token(t, "", "Following up", false)
+			if _, err := f.pool.Exec(ctx, `INSERT INTO warmup_tasks(task_id,lineage_version)VALUES($1,1)`, f.task); err != nil {
+				t.Fatal(err)
+			}
+			if state == "failed" {
+				if _, err := f.pool.Exec(ctx, `UPDATE tasks SET status='failed',send_result_state='failed' WHERE id=$1`, f.task); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := f.pool.Exec(ctx, `UPDATE warmup_tokens SET sent_retired_at=NOW() WHERE token=$1`, token); err != nil {
+				t.Fatal(err)
+			}
+
+			found, err := f.warmup.FindDeliveredWarmupToken(ctx, f.recipient, f.senderTo, "terminal@test.local", "Following up")
+			if err != nil || found != nil {
+				t.Fatalf("terminal pair match: token=%+v err=%v", found, err)
 			}
 		})
 	}
@@ -409,6 +434,11 @@ func TestLiveFindDeliveredWarmupTokenConcurrentObserversReturnOnlyTheirOwnMessag
 	}
 	if stored != "observer-a@test.local" && stored != "observer-b@test.local" {
 		t.Fatalf("persisted winner=%q", stored)
+	}
+	for winner := range winners {
+		if winner != stored {
+			t.Fatalf("returned winner=%q persisted=%q", winner, stored)
+		}
 	}
 }
 

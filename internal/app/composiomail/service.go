@@ -86,10 +86,11 @@ func (s *Service) Execute(ctx context.Context, mailboxID uuid.UUID, in models.Co
 		return nil, xerr
 	}
 	if in.Operation == models.ComposioMailMatchWarmup {
-		messageID := stringValue(arguments["message_id"])
+		messageID, _ := arguments["message_id"].(string)
 		if !mailhdr.ValidMessageID(messageID) {
 			return nil, invalidRequest("A valid observed Message-ID is required.")
 		}
+		messageID = strings.TrimSpace(messageID)
 		token, ok, err := s.warmup.MatchArrival(ctx, mailboxID, stringValue(arguments["sender"]), messageID, stringValue(arguments["subject"]))
 		if err != nil {
 			return nil, errx.InternalError()

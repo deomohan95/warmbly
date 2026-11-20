@@ -27,6 +27,7 @@ type composioClientStub struct {
 	err      error
 	matchErr error
 	searches []map[string]any
+	matches  []map[string]any
 	match    func(map[string]any) string
 }
 
@@ -41,6 +42,7 @@ func (c *composioClientStub) SearchWarmup(_ context.Context, _ uuid.UUID, argume
 }
 
 func (c *composioClientStub) MatchWarmup(_ context.Context, _ uuid.UUID, arguments map[string]any) (string, error) {
+	c.matches = append(c.matches, arguments)
 	if c.matchErr != nil {
 		return "", c.matchErr
 	}
@@ -218,5 +220,26 @@ func TestComposioPendingMatchFailsThePollForRetry(t *testing.T) {
 	}
 	if len(client.searches) != 1 || len(messages.pending) != 0 {
 		t.Fatalf("searches=%d pending=%d", len(client.searches), len(messages.pending))
+	}
+}
+
+func TestComposioPollSkipsMalformedMessageIDAndContinuesPage(t *testing.T) {
+	token := uuid.NewString()
+	client := &composioClientStub{
+		response: &models.ComposioMailResponse{Data: json.RawMessage(`{"messages":[
+			{"messageId":"bad","payload":{"headers":[{"name":"Message-ID","value":"a..b@example.test"},{"name":"From","value":"bad@example.test"},{"name":"Subject","value":"bad"}]}},
+			{"messageId":"good","payload":{"headers":[{"name":"Message-ID","value":"<good@example.test>"},{"name":"From","value":"partner@example.test"},{"name":"Subject","value":"good"}]}}
+		]}`)},
+		match: func(arguments map[string]any) string { return token },
+	}
+	messages := &durableTestMap{recoveryMessageMap: recoveryMessageMap{data: map[string]repository.EmailMessageData{}}, pending: map[string]*repository.PendingArrival{}}
+	storage := &retainedArrivalStore{body: map[string][]byte{}}
+	mail := &WMail{ID: uuid.New(), UserID: uuid.New(), EmailType: models.InboxProviderGoogle, ComposioData: &ComposioData{Client: client}, EmailMessageMapRepository: messages, Storage: storage, onEvent: func(models.JobEventType, any) error { return nil }}
+
+	if err := mail.PollComposioWarmup(t.Context(), time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.matches) != 1 || client.matches[0]["message_id"] != "<good@example.test>" || messages.pending["good"] == nil || messages.pending["bad"] != nil {
+		t.Fatalf("matches=%#v pending=%#v", client.matches, messages.pending)
 	}
 }
