@@ -378,21 +378,18 @@ func TestLiveMalformedWarmupMessageIDRemainsVisibleInUnibox(t *testing.T) {
 	s, handle := liveWarmupService(t)
 	ctx := t.Context()
 	f := newWarmupFixture(t, handle)
-	s.WarmupRecoveryRepo = repository.NewWarmupRecoveryRepository(handle.Pool)
-	if err := s.WarmupRecoveryRepo.RememberMessage(ctx, f.partner, "<known-recovery@example.test>", time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	e := f.arrival("\x00<known-recovery@example.test>", nil)
+	e := f.arrival("no-msgid/INBOX/1/9", nil)
 
 	if err := s.HandleNewEmail(ctx, e); err != nil {
 		t.Fatal(err)
 	}
 	var visible int
-	if err := handle.QueryRow(ctx, `SELECT COUNT(*) FROM unibox_emails WHERE id=$1`, e.Message.ID).Scan(&visible); err != nil {
+	var storedID string
+	if err := handle.QueryRow(ctx, `SELECT COUNT(*),COALESCE(MAX(message_id),'') FROM unibox_emails WHERE id=$1`, e.Message.ID).Scan(&visible, &storedID); err != nil {
 		t.Fatal(err)
 	}
-	if visible != 1 {
-		t.Fatalf("malformed-id arrival visible=%d", visible)
+	if visible != 1 || storedID != "no-msgid/INBOX/1/9" {
+		t.Fatalf("malformed-id arrival visible=%d stored_id=%q", visible, storedID)
 	}
 }
 
@@ -461,7 +458,7 @@ func testLiveWarmupPairReplay(t *testing.T, lineage bool) {
 			t.Fatal(err)
 		}
 	}
-	e := f.arrival(f.sentMsgID, nil)
+	e := f.arrival("<recipient-observed@example.test>", nil)
 
 	// No HandleEmailSent yet: sent_message_id is still empty.
 	if err := s.HandleNewEmail(ctx, e); err != nil {
@@ -475,7 +472,7 @@ func testLiveWarmupPairReplay(t *testing.T, lineage bool) {
 	if err := handle.QueryRow(ctx, `SELECT COUNT(*) FROM unibox_pending_emails WHERE id=$1`, e.Message.ID).Scan(&pending); err != nil || pending != 1 {
 		t.Fatalf("unconfirmed arrival pending=%d err=%v", pending, err)
 	}
-	if err := s.HandleEmailSent(ctx, models.SendEmailResult{TaskID: f.task, Success: true, MessageID: f.sentMsgID}); err != nil {
+	if err := s.HandleEmailSent(ctx, models.SendEmailResult{TaskID: f.task, Success: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := handle.Exec(ctx, `UPDATE unibox_pending_emails SET retry_at=NOW() WHERE id=$1`, e.Message.ID); err != nil {

@@ -55,6 +55,7 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 	}
 	messageIDValid := e.Message.MessageID == "" || mailhdr.ValidMessageID(e.Message.MessageID)
 	e.Message.ValidText()
+	storageMessageID := e.Message.MessageID
 	if !messageIDValid {
 		e.Message.MessageID = ""
 	}
@@ -95,19 +96,18 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 			return s.fileWarmupOutOfMailbox(ctx, e)
 		}
 	}
-	if messageIDValid {
-		if reply, err := s.isWarmupThreadReply(ctx, e); err != nil {
-			return fmt.Errorf("%w: %w", errWarmupVerification, err)
-		} else if reply {
-			return s.fileWarmupOutOfMailbox(ctx, e)
-		}
+	if !messageIDValid {
+		e.Message.MessageID = storageMessageID
 	}
-	if messageIDValid {
-		if report, err := s.isWarmupReport(ctx, e); err != nil {
-			return fmt.Errorf("%w: %w", errWarmupVerification, err)
-		} else if report {
-			return nil
-		}
+	if reply, err := s.isWarmupThreadReply(ctx, e); err != nil {
+		return fmt.Errorf("%w: %w", errWarmupVerification, err)
+	} else if reply {
+		return s.fileWarmupOutOfMailbox(ctx, e)
+	}
+	if report, err := s.isWarmupReport(ctx, e); err != nil {
+		return fmt.Errorf("%w: %w", errWarmupVerification, err)
+	} else if report {
+		return nil
 	}
 
 	// A placement test's copies are the seeds' business; the sender's own
@@ -118,7 +118,7 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 		}
 	}
 
-	if messageIDValid && s.isExternalWarmup(ctx, e) {
+	if s.isExternalWarmup(ctx, e) {
 		return nil
 	}
 

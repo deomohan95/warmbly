@@ -166,6 +166,17 @@ func TestHandTypedReplyIsHeldWhileTheThreadLookupIsDown(t *testing.T) {
 	}
 }
 
+func TestHandTypedReplyUsesVerifiedParentWhenOwnIDIsSynthetic(t *testing.T) {
+	repo := &threadReplyRepo{turns: map[string]bool{"warm-1@sender.test": true}}
+	inbox := &warmupInboxRepo{}
+	s := &JobsService{WarmupRepo: repo, UniboxRepository: inbox, EmailRepository: warmupInboxEmailRepo{}}
+	e := handTypedReply("<warm-1@sender.test>")
+	e.Message.MessageID = "no-msgid/INBOX/1/9"
+	if err := s.ingestNewEmail(context.Background(), e); err != nil || inbox.entries != 0 || len(repo.asked) != 1 {
+		t.Fatalf("error=%v entries=%d asked=%v", err, inbox.entries, repo.asked)
+	}
+}
+
 // A linked mailbox is warmed by the cloud, so the turns are the cloud's to
 // recognise; the instance asks by ancestry and never stores a yes.
 func TestHandTypedReplyOnALinkedMailboxAsksTheCloud(t *testing.T) {

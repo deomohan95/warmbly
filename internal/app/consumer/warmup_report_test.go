@@ -104,9 +104,10 @@ func TestHandleNewEmailKeepsWarmupBounceOutOfInbox(t *testing.T) {
 	err := s.HandleNewEmail(context.Background(), &models.JobEventNewEmail{
 		UserID: uuid.New(),
 		Message: &models.EmailMessageStoreData{
-			EmailID: mailbox,
-			Folder:  models.FolderInbox,
-			Subject: "Undelivered Mail Returned to Sender",
+			EmailID:   mailbox,
+			Folder:    models.FolderInbox,
+			MessageID: "no-msgid/INBOX/1/9",
+			Subject:   "Undelivered Mail Returned to Sender",
 		},
 		ReportOriginalMessageID: "warm-1@sender.test",
 	})

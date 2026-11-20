@@ -1842,8 +1842,7 @@ func (r *warmupRepository) FindDeliveredWarmupToken(ctx context.Context, recipie
 	err = resultDB(ctx, r.db).QueryRow(ctx, `UPDATE warmup_tokens wt SET sent_message_id=$2
 		WHERE wt.token=$1 AND wt.sent_message_id='' AND wt.consumed_at IS NULL
 		  AND wt.expires_at>NOW() AND wt.sent_retired_at IS NULL
-		  AND EXISTS(SELECT 1 FROM tasks sent JOIN warmup_tasks w ON w.task_id=sent.id
-		      WHERE sent.id=wt.task_id AND w.lineage_version=1 AND sent.status='completed'
+		  AND EXISTS(SELECT 1 FROM tasks sent WHERE sent.id=wt.task_id AND sent.status='completed'
 		        AND sent.send_result_state='sent' AND sent.warmup_send_retired_at IS NULL)
 		RETURNING sent_message_id`, token.Token, messageID).Scan(&stored)
 	if errors.Is(err, pgx.ErrNoRows) {

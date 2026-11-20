@@ -55,7 +55,7 @@ func (orgEmailRepo) GetByID(_ context.Context, id uuid.UUID) (*models.Email, *er
 
 func arrival(subject string) *models.JobEventNewEmail {
 	return &models.JobEventNewEmail{UserID: uuid.New(), Message: &models.EmailMessageStoreData{
-		ID: uuid.New(), EmailID: uuid.New(), Folder: models.FolderInbox, Subject: subject,
+		ID: uuid.New(), EmailID: uuid.New(), Folder: models.FolderInbox, MessageID: "no-msgid/INBOX/1/9", Subject: subject,
 	}}
 }
 
