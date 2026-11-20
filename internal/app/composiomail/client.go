@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -33,6 +34,7 @@ func (e *ProviderError) Error() string { return fmt.Sprintf("composio provider s
 type httpExecutor struct {
 	baseURL string
 	client  *http.Client
+	users   sync.Map
 }
 
 func newHTTPExecutor(baseURL string, client *http.Client) *httpExecutor {
@@ -43,8 +45,13 @@ func newHTTPExecutor(baseURL string, client *http.Client) *httpExecutor {
 }
 
 func (e *httpExecutor) Execute(ctx context.Context, key, account, action string, arguments map[string]any) (json.RawMessage, error) {
+	userID, err := e.connectedAccountUser(ctx, key, account)
+	if err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(map[string]any{
 		"connected_account_id": account,
+		"entity_id":            userID,
 		"version":              "latest",
 		"arguments":            arguments,
 	})
@@ -94,6 +101,43 @@ func (e *httpExecutor) Execute(ctx context.Context, key, account, action string,
 		envelope.Data = json.RawMessage(`null`)
 	}
 	return envelope.Data, nil
+}
+
+func (e *httpExecutor) connectedAccountUser(ctx context.Context, key, account string) (string, error) {
+	if cached, ok := e.users.Load(account); ok {
+		return cached.(string), nil
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, e.baseURL+"/connected_accounts/"+url.PathEscape(account), nil)
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("x-api-key", key)
+	request.Header.Set("User-Agent", "warmbly-control-plane/composio-mail")
+	response, err := e.client.Do(request)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxProviderResponseBytes+1))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > maxProviderResponseBytes {
+		return "", ErrResponseTooLarge
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return "", &ProviderError{Status: response.StatusCode, RetryAfter: retryAfter(response.Header.Get("Retry-After")), Message: boundedProviderMessage(raw)}
+	}
+	var connected struct {
+		UserID string `json:"user_id"`
+	}
+	if json.Unmarshal(raw, &connected) != nil || strings.TrimSpace(connected.UserID) == "" {
+		return "", errors.New("composio connected account user id missing")
+	}
+	userID := strings.TrimSpace(connected.UserID)
+	e.users.Store(account, userID)
+	return userID, nil
 }
 
 func retryAfter(raw string) int {
