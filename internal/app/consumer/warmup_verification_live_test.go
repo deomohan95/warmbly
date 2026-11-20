@@ -15,6 +15,7 @@ import (
 	"github.com/warmbly/warmbly/internal/config"
 	"github.com/warmbly/warmbly/internal/infrastructure/db"
 	"github.com/warmbly/warmbly/internal/models"
+	"github.com/warmbly/warmbly/internal/pkg/mailhdr"
 	"github.com/warmbly/warmbly/internal/repository"
 )
 
@@ -393,6 +394,34 @@ func TestLiveMalformedWarmupMessageIDRemainsVisibleInUnibox(t *testing.T) {
 	}
 }
 
+func TestLiveSanitizedMalformedMessageIDDoesNotMatchWarmupCleanup(t *testing.T) {
+	s, handle := liveWarmupService(t)
+	ctx := t.Context()
+	f := newWarmupFixture(t, handle)
+	recovery := repository.NewWarmupRecoveryRepository(handle.Pool)
+	s.WarmupRecoveryRepo = recovery
+	knownID := "<known-warmup@example.test>"
+	if err := recovery.RememberMessage(ctx, f.partner, knownID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e := f.arrival("\x00"+knownID, nil)
+
+	if err := s.HandleNewEmail(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.cleanWarmupCandidate(ctx, *e); err != nil {
+		t.Fatal(err)
+	}
+	var visible int
+	var storedID string
+	if err := handle.QueryRow(ctx, `SELECT COUNT(*),COALESCE(MAX(message_id),'') FROM unibox_emails WHERE id=$1`, e.Message.ID).Scan(&visible, &storedID); err != nil {
+		t.Fatal(err)
+	}
+	if visible != 1 || storedID == knownID || mailhdr.ValidMessageID(storedID) {
+		t.Fatalf("malformed-id cleanup visible=%d stored_id=%q", visible, storedID)
+	}
+}
+
 // The regression: a warmup email that arrives with no verify header must still
 // be verified, consumed and kept out of the recipient's unibox.
 func TestLiveWarmupVerifiesByDeliveredMessageIDWhenTheHeaderIsStripped(t *testing.T) {
@@ -540,6 +569,9 @@ func TestLiveWarmupStillVerifiesThroughTheHeaderWhenItSurvives(t *testing.T) {
 	ctx := context.Background()
 	f := newWarmupFixture(t, handle)
 	token := f.mintToken(t, s.WarmupRepo)
+	if err := s.HandleEmailSent(ctx, models.SendEmailResult{TaskID: f.task, Success: true}); err != nil {
+		t.Fatalf("HandleEmailSent: %v", err)
+	}
 
 	e := f.arrival(f.mintedMessageID, []string{config.WarmupVerifyHeader + ":" + token.String()})
 	handled, err := s.handleWarmupEmail(ctx, e, token.String())
@@ -575,6 +607,15 @@ func TestLiveWarmupEmailWithNoHeaderNeverReachesTheUnibox(t *testing.T) {
 	}
 	if stored != 0 {
 		t.Errorf("verified warmup mail must not be filed in the unibox, found %d entries", stored)
+	}
+	if err := s.HandleEmailSent(ctx, models.SendEmailResult{TaskID: f.task, Success: true}); err != nil {
+		t.Fatalf("HandleEmailSent: %v", err)
+	}
+	if _, err := handle.Exec(ctx, `UPDATE unibox_pending_emails SET retry_at=NOW() WHERE id=$1`, e.Message.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.retryPendingWarmupVerification(ctx); err != nil {
+		t.Fatal(err)
 	}
 
 	// A message with no pending token is ordinary mail and still lands.

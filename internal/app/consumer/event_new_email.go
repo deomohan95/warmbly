@@ -56,6 +56,9 @@ func (s *JobsService) ingestNewEmail(ctx context.Context, e *models.JobEventNewE
 	messageIDValid := e.Message.MessageID == "" || mailhdr.ValidMessageID(e.Message.MessageID)
 	e.Message.ValidText()
 	storageMessageID := e.Message.MessageID
+	if !messageIDValid && mailhdr.ValidMessageID(storageMessageID) {
+		storageMessageID = "invalid-msgid/" + e.Message.ID.String()
+	}
 	if !messageIDValid {
 		e.Message.MessageID = ""
 	}
